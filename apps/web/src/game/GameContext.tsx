@@ -127,16 +127,14 @@ interface GameContextValue {
 
   /** Things a player can do in a match. The server decides what they mean. */
   startMatch: () => void
-  lockAnswer: (text: string) => void
-  sendTyping: () => void
+  /** Lock one of the choices, by its position among the buttons. */
+  lockAnswer: (option: number) => void
+  /** Tell the other player this one is choosing. Never says which button. */
+  sendChoosing: () => void
   freezeClock: () => void
   requestRematch: () => void
   decide: (choice: 'wait' | 'bot' | 'leave') => void
   setLevel: (level: Settings['difficulty']) => void
-
-  /** What this player has typed for the current question. Local until locked. */
-  draft: string
-  setDraft: (text: string) => void
 }
 
 /** Lines that are only captions. Each unique line is paid for once, so the chatter
@@ -179,12 +177,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const [link, setLink] = useState<LiveStatus>('idle')
   const [sharedGame, setSharedGame] = useState<SharedGame | null>(null)
-  const [draftState, setDraftState] = useState({ key: '', text: '' })
   const seq = useRef(0)
   const lastFx = useRef(0)
   const catchUp = useRef(true)
   const conn = useRef<LiveConnection | null>(null)
-  const lastTypingSent = useRef(0)
+  const lastChoosingSent = useRef(0)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const stateRef = useRef(state)
@@ -288,7 +285,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
           if (s === 'reconnecting') catchUp.current = true
           setLink(s)
         },
-        onTyping: (until) => dispatch({ type: 'OPPONENT_TYPING', until, now: Date.now() }),
+        onChoosing: (until) => dispatch({ type: 'OPPONENT_CHOOSING', until, now: Date.now() }),
         onReaction: (e) => {
           pushReaction(1, e)
           play('tap')
@@ -419,7 +416,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
   /* ------------------------------------------------------ match actions */
 
   const startMatch = useCallback(() => conn.current?.send({ t: 'start' }), [])
-  const lockAnswer = useCallback((text: string) => conn.current?.send({ t: 'lock', text }), [])
+  const lockAnswer = useCallback((option: number) => conn.current?.send({ t: 'lock', option }), [])
   const freezeClock = useCallback(() => conn.current?.send({ t: 'freeze' }), [])
   const requestRematch = useCallback(() => conn.current?.send({ t: 'rematch' }), [])
   const decide = useCallback((choice: 'wait' | 'bot' | 'leave') => conn.current?.send({ t: 'decide', choice }), [])
@@ -430,16 +427,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
     },
     [updateSettings],
   )
-  const sendTyping = useCallback(() => {
+  const sendChoosing = useCallback(() => {
     const now = Date.now()
-    if (now - lastTypingSent.current < 500) return
-    lastTypingSent.current = now
-    conn.current?.send({ t: 'typing' })
+    if (now - lastChoosingSent.current < 500) return
+    lastChoosingSent.current = now
+    conn.current?.send({ t: 'choosing' })
   }, [])
-
-  const roundKey = state.round ? `${state.room?.code ?? ''}:${state.round.def.question.id}` : ''
-  const draft = draftState.key === roundKey ? draftState.text : ''
-  const setDraft = useCallback((text: string) => setDraftState({ key: roundKey, text }), [roundKey])
 
   const setOverlay = useCallback((o: Overlay) => {
     unlockAudio()
@@ -547,13 +540,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
     clearShared: () => setSharedGame(null),
     startMatch,
     lockAnswer,
-    sendTyping,
+    sendChoosing,
     freezeClock,
     requestRematch,
     decide,
     setLevel,
-    draft,
-    setDraft,
   }
   return <GameContext.Provider value={value}>{children}</GameContext.Provider>
 }

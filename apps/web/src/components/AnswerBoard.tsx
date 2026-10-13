@@ -1,5 +1,5 @@
 import type { Question } from '@/game/questions'
-import type { Player, Tile } from '@/game/machine'
+import type { Player, Tile, TileKind } from '@/game/machine'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -14,12 +14,60 @@ interface Props {
 const pad = (n: number) => String(n).padStart(2, '0')
 
 function describe(tile: Tile, text: string, players: [Player, Player]) {
-  if (tile.kind === 'hidden') return 'hidden'
   const who = tile.by !== null ? players[tile.by].name : null
-  if (tile.kind === 'won') return `${text}, ${tile.points} points to ${who}`
-  if (tile.kind === 'stolen') return `${text}, ${tile.points} points stolen by ${who}`
-  if (tile.kind === 'late') return `${text}, also said by ${who} but too slow`
-  return `${text}, ${tile.points} points, not claimed`
+  switch (tile.kind) {
+    case 'hidden':
+      return 'hidden'
+    case 'held':
+      return `${text}, ${tile.points} points, chosen first by ${who}, can still be beaten`
+    case 'won':
+      return `${text}, ${tile.points} points to ${who}`
+    case 'stolen':
+      return `${text}, ${tile.points} points stolen by ${who}`
+    case 'beaten':
+      return `${text}, chosen first by ${who}, beaten by a higher answer`
+    case 'short':
+      return `${text}, ${who}'s reply, not high enough`
+    case 'late':
+      return `${text}, also chosen by ${who} but too slow`
+    case 'board':
+      return `${text}, ${tile.points} points, not claimed`
+  }
+}
+
+/** How a face-up slot looks. A scoring slot is gold; one waiting to be beaten is
+ *  outlined in gold; one that was chosen and did not score is plain. */
+const FACE: Record<TileKind, string> = {
+  hidden: '',
+  held: 'bg-stage-700 text-ink ring-2 ring-inset ring-gold',
+  won: 'bg-linear-to-b from-[#fff0bf] via-gold to-gold-deep text-stage-950',
+  stolen: 'bg-linear-to-b from-[#fff0bf] via-gold to-ember text-stage-950',
+  beaten: 'bg-stage-600 text-ink',
+  short: 'bg-stage-600 text-ink',
+  late: 'bg-stage-600 text-ink',
+  board: 'bg-stage-700 text-ink-soft',
+}
+
+/** The small label on a slot somebody chose. It is drawn in that player's
+ *  colour, so the ones that did not score say what happened and leave the name
+ *  out: the answer itself needs the room. */
+function chip(kind: TileKind, name: string): string | null {
+  switch (kind) {
+    case 'held':
+      return 'To beat'
+    case 'won':
+      return name
+    case 'stolen':
+      return `Stolen · ${name}`
+    case 'beaten':
+      return 'Beaten'
+    case 'short':
+      return 'Not enough'
+    case 'late':
+      return 'Too slow'
+    default:
+      return null
+  }
 }
 
 export function AnswerBoard({ question, tiles, players, theme = 'default', compact, className }: Props) {
@@ -44,16 +92,12 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
           const delay = tile.kind === 'board' ? boardOrder++ * 0.26 : 0
           const by = tile.by !== null ? players[tile.by] : null
           const byColor = tile.by === 0 ? 'var(--color-p1)' : 'var(--color-p2)'
-          const face = {
-            won: 'bg-linear-to-b from-[#fff0bf] via-gold to-gold-deep text-stage-950',
-            stolen: 'bg-linear-to-b from-[#fff0bf] via-gold to-ember text-stage-950',
-            late: 'bg-stage-600 text-ink',
-            board: 'bg-stage-700 text-ink-soft',
-            hidden: '',
-          }[tile.kind]
+          const scored = tile.kind === 'won' || tile.kind === 'stolen'
+          const missed = tile.kind === 'beaten' || tile.kind === 'short' || tile.kind === 'late'
+          const label = by ? chip(tile.kind, by.name) : null
 
           return (
-            <li key={i} className={cn('perspective relative', compact ? 'h-11 [@media(min-height:800px)]:h-12' : 'h-12')}>
+            <li key={i} className={cn('perspective relative', compact ? 'h-11 [@media(max-height:700px)]:h-10 [@media(min-height:800px)]:h-12' : 'h-12')}>
               <span className="sr-only">
                 Answer {i + 1}: {describe(tile, answer.text, players)}
               </span>
@@ -76,13 +120,13 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
                 <div
                   className={cn(
                     'flip-back backface-hidden absolute inset-0 flex items-center gap-2.5 overflow-hidden rounded-2xl px-2 shadow-[inset_0_-3px_0_rgba(0,0,0,0.25)]',
-                    face,
+                    FACE[tile.kind],
                   )}
                 >
                   <span
                     className={cn(
                       'grid size-8 shrink-0 place-items-center rounded-full font-display text-base font-extrabold',
-                      tile.kind === 'won' || tile.kind === 'stolen' ? 'bg-stage-950 text-gold' : 'bg-stage-900/70 text-ink-muted',
+                      scored || tile.kind === 'held' ? 'bg-stage-950 text-gold' : 'bg-stage-900/70 text-ink-muted',
                     )}
                   >
                     {pad(i + 1)}
@@ -90,25 +134,27 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
                   <span className="min-w-0 flex-1 truncate font-display text-[1.35rem] font-extrabold uppercase leading-none tracking-wide">
                     {answer.text}
                   </span>
-                  {by && tile.kind !== 'board' && (
+                  {label && (
                     <span
-                      className="shrink-0 rounded-full bg-stage-950 px-2 py-0.5 font-display text-[0.7rem] font-extrabold uppercase tracking-wider"
+                      className="max-w-[45%] shrink-0 truncate rounded-full bg-stage-950 px-2 py-0.5 font-display text-[0.7rem] font-extrabold uppercase tracking-wider"
                       style={{ color: byColor }}
                     >
-                      {tile.kind === 'late' ? 'Too slow' : tile.kind === 'stolen' ? `Stolen · ${by.name}` : by.name}
+                      {label}
                     </span>
                   )}
                   <span
                     className={cn(
                       'grid h-8 min-w-11 shrink-0 place-items-center rounded-xl px-1.5 font-display text-xl font-extrabold tabular',
-                      tile.kind === 'won' || tile.kind === 'stolen'
+                      scored
                         ? 'bg-stage-950 text-gold'
-                        : tile.kind === 'late'
-                          ? 'bg-stage-800 text-ink-muted line-through'
-                          : 'bg-stage-800/80 text-ink-muted',
+                        : tile.kind === 'held'
+                          ? 'bg-stage-950 text-ink'
+                          : missed
+                            ? 'bg-stage-800 text-ink-muted line-through'
+                            : 'bg-stage-800/80 text-ink-muted',
                     )}
                   >
-                    {tile.kind === 'won' || tile.kind === 'stolen' ? `+${tile.points}` : tile.points}
+                    {scored ? `+${tile.points}` : tile.points}
                   </span>
                 </div>
               </div>

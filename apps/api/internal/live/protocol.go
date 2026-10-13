@@ -3,7 +3,7 @@ package live
 import "encoding/json"
 
 // The wire protocol is JSON over a WebSocket. A phone sends small intentions
-// ("I pressed start", "I locked this answer") and receives the whole state of
+// ("I pressed start", "I locked this choice") and receives the whole state of
 // the show each time it changes. Sending the whole state rather than a stream of
 // changes is deliberate: a phone that drops for a few seconds, or misses a
 // message on a bad network, is fully caught up by the next one.
@@ -12,8 +12,10 @@ import "encoding/json"
 type clientMsg struct {
 	T string `json:"t"`
 
-	Token  string `json:"token,omitempty"`  // hello
-	Text   string `json:"text,omitempty"`   // lock
+	Token string `json:"token,omitempty"` // hello
+	// lock: which button, counted from 0 in the order the choices were sent. A
+	// pointer, so a message that leaves it out is refused instead of read as 0.
+	Option *int   `json:"option,omitempty"`
 	C      int64  `json:"c,omitempty"`      // ping: the phone's clock, echoed back
 	E      string `json:"e,omitempty"`      // react
 	Choice string `json:"choice,omitempty"` // decide
@@ -48,7 +50,7 @@ type pongMsg struct {
 	S int64  `json:"s"`
 }
 
-type typingMsg struct {
+type choosingMsg struct {
 	T     string `json:"t"`
 	Until int64  `json:"until"`
 }

@@ -60,9 +60,10 @@ export function CountdownOverlay({ phaseStart, duration }: { phaseStart: number;
   )
 }
 
-/* ------------------------------- strike ------------------------------ */
+/* ----------------------------- fell short ---------------------------- */
 
-export function StrikeOverlay({ label = 'Not on the board' }: { label?: string }) {
+/** The reply did not beat the answer it was up against. */
+export function StrikeOverlay({ label = 'Lower on the board' }: { label?: string }) {
   return (
     <motion.div
       className="pointer-events-none absolute inset-0 z-30 grid place-items-center"
@@ -93,7 +94,7 @@ export function StrikeOverlay({ label = 'Not on the board' }: { label?: string }
           transition={{ delay: 0.15 }}
           className="font-display text-4xl font-black uppercase italic text-white drop-shadow-[0_3px_0_rgba(0,0,0,0.5)]"
         >
-          ✕ Strike!
+          Not enough!
         </motion.p>
         <motion.p
           initial={{ y: 20, opacity: 0 }}

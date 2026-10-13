@@ -1,19 +1,18 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AnimatePresence, motion, useAnimationControls } from 'motion/react'
 import {
   CheckIcon,
-  CopyIcon,
   EyeIcon,
   FireIcon,
+  HandTapIcon,
   HourglassIcon,
-  KeyboardIcon,
   LightningIcon,
   LockSimpleIcon,
   SnowflakeIcon,
   XIcon,
 } from '@phosphor-icons/react'
 import { useGame } from '@/game/GameContext'
-import type { PlayerId, RoundState } from '@/game/machine'
+import type { PlayerId, RoundState, Submission } from '@/game/machine'
 import { AnswerBoard } from '@/components/AnswerBoard'
 import { HostBlock } from '@/components/Host'
 import { PlayerAvatar } from '@/components/PlayerAvatar'
@@ -22,20 +21,31 @@ import { CountdownOverlay, StrikeOverlay } from '@/components/Overlays'
 import { Dots, ScreenShell, SettingsButton, SoundToggle, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
 import { useNow } from '@/lib/hooks'
-import { cn, fmtTime } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 const colorOf = (p: PlayerId) => (p === 0 ? 'var(--color-p1)' : 'var(--color-p2)')
 const variantOf = (p: PlayerId): 'p1' | 'p2' => (p === 0 ? 'p1' : 'p2')
 const hasSub = (r: RoundState, p: PlayerId) => r.subs.some((s) => s.player === p)
 const answerOpen = (r: RoundState) => r.frozenAt === null && (r.phase === 'faceoff' || (r.phase === 'steal' && r.stealOpen))
 
-/** Is the other player's "typing" signal on right now? Shows that they are
- *  busy, never what they wrote. */
-function useOpponentTyping(r: RoundState): boolean {
+/** May this phone's player lock an answer right now? In the face-off anyone
+ *  may; a reply belongs to one player only. */
+const myTurn = (r: RoundState) => answerOpen(r) && (r.phase === 'faceoff' ? !hasSub(r, 0) : r.stealBy === 0)
+
+/** The words on the button a locked answer points at, or null while this phone
+ *  has not been told which button it was. */
+const textOf = (r: RoundState, s: Submission | null) => (s && s.option !== null ? (r.options[s.option]?.text ?? null) : null)
+
+/** The board slot of the answer waiting to be beaten, or -1. */
+const heldSlot = (r: RoundState) => r.tiles.findIndex((t) => t.kind === 'held')
+
+/** Is the other player's "choosing" signal on right now? Shows that they are
+ *  busy, never which answer they are looking at. */
+function useOpponentChoosing(r: RoundState): boolean {
   const { state } = useGame()
   const now = useNow(answerOpen(r), 250)
-  const fromSnapshot = r.typingUntil[1] > 0 && now >= r.typingFrom[1] && now < r.typingUntil[1]
-  return fromSnapshot || now < state.opponentTypingUntil
+  const fromSnapshot = r.choosingUntil[1] > 0 && now >= r.choosingFrom[1] && now < r.choosingUntil[1]
+  return fromSnapshot || now < state.opponentChoosingUntil
 }
 
 /* ------------------------------ header ------------------------------ */
@@ -84,15 +94,14 @@ function DeckCard({ children, className, tone }: { children: React.ReactNode; cl
   )
 }
 
-/** One player's side of the face-off. Yours has the Answer button; the other
- *  player's says whether they are thinking, typing or locked in. */
-function Lane({ r, p, onAnswer }: { r: RoundState; p: PlayerId; onAnswer: () => void }) {
+/** One player's side of the face-off. Yours brings the choices back up if you
+ *  put them away; the other player's says whether they are thinking or choosing. */
+function Lane({ r, p, onChoose }: { r: RoundState; p: PlayerId; onChoose: () => void }) {
   const { state } = useGame()
   const player = state.players[p]
-  const sub = r.subs.find((s) => s.player === p)
   const mine = p === 0
   const computer = state.controllers[p] === 'bot'
-  const typing = useOpponentTyping(r)
+  const choosing = useOpponentChoosing(r)
   const color = colorOf(p)
 
   return (
@@ -101,23 +110,15 @@ function Lane({ r, p, onAnswer }: { r: RoundState; p: PlayerId; onAnswer: () => 
         {mine ? 'You' : player.name}
         {computer && !mine ? ' · computer' : ''}
       </p>
-      {sub ? (
-        <div className="flex h-16 items-center gap-2 rounded-2xl border-2 bg-stage-950/80 px-3" style={{ borderColor: color }}>
-          <LockSimpleIcon size={22} weight="fill" className="shrink-0 text-gold" />
-          <div className="min-w-0">
-            <p className="font-display text-xs font-bold uppercase tracking-widest text-ink-muted">Locked in · {(sub.at / 1000).toFixed(1)}s</p>
-            <p className="truncate font-display text-xl font-extrabold uppercase leading-tight text-ink">{sub.text ? `“${sub.text}”` : '• • • • •'}</p>
-          </div>
-        </div>
-      ) : mine ? (
-        <Button variant={variantOf(p)} size="lg" block className="h-16 text-2xl" onClick={onAnswer} aria-label="Answer">
-          <KeyboardIcon size={24} weight="bold" /> Answer
+      {mine ? (
+        <Button variant={variantOf(p)} size="lg" block className="h-16 text-2xl" onClick={onChoose} aria-label="Show the choices">
+          <HandTapIcon size={24} weight="bold" /> Choose
         </Button>
       ) : (
         <div className="flex h-16 items-center gap-2 rounded-2xl border border-white/10 bg-stage-950/60 px-3 text-ink-soft" role="status">
           <PlayerAvatar player={p} variant={player.avatar} size={32} mood="neutral" />
           <span className="min-w-0 font-bold">
-            <span className="block truncate text-sm">{typing ? 'Typing' : 'Thinking'}</span>
+            <span className="block truncate text-sm">{choosing ? 'Choosing' : 'Thinking'}</span>
             <Dots className="text-ink-muted" />
           </span>
         </div>
@@ -126,6 +127,8 @@ function Lane({ r, p, onAnswer }: { r: RoundState; p: PlayerId; onAnswer: () => 
   )
 }
 
+/** The answer on stage: who chose it, what it says and, once it is turned over,
+ *  what that did to the round. */
 function RevealCallout({ r }: { r: RoundState }) {
   const { state } = useGame()
   const sub = r.current
@@ -133,64 +136,63 @@ function RevealCallout({ r }: { r: RoundState }) {
   const p = sub.player
   const player = state.players[p]
   const color = colorOf(p)
-  const q = r.def.question
+  const you = p === 0
+  const who = you ? 'You' : player.name
+  const no = sub.tile !== null ? `No. ${sub.tile + 1}` : ''
+  const said = textOf(r, sub) ?? '…'
+  // Board answers run from "ID" to "Someone else's cooking": size the long ones
+  // down so the whole answer is always readable.
+  const size = said.length > 19 ? 'text-[1.6rem]' : said.length > 13 ? 'text-[2rem]' : 'text-[2.5rem]'
 
-  let status: { tone: string; node: React.ReactNode }
-  if (r.phase === 'reveal') {
-    status = {
-      tone: 'var(--color-gold)',
-      node: (
+  let tone = 'var(--color-gold)'
+  let heading = r.isSteal ? `${who} ${you ? 'go' : 'goes'} for the steal` : `${who} ${you ? 'were' : 'was'} first`
+  let status: React.ReactNode
+
+  switch (r.phase) {
+    case 'held':
+      status = (
+        <span className="text-gold">
+          {no} on the board · can be beaten
+        </span>
+      )
+      break
+    case 'correct':
+      tone = 'var(--color-correct)'
+      if (r.stolen) heading = `${who} ${you ? 'steal' : 'steals'} it`
+      else if (sub.tile !== 0) heading = `${who} ${you ? 'keep' : 'keeps'} it`
+      status = (
+        <span className="inline-flex items-center gap-1.5 text-correct">
+          <CheckIcon size={18} weight="bold" /> {r.stolen ? 'Stolen!' : sub.tile === 0 ? 'Top answer' : 'Not beaten'} · +{r.awarded}
+        </span>
+      )
+      break
+    case 'wrong':
+      tone = 'var(--color-wrong)'
+      status = (
+        <span className="inline-flex items-center gap-1.5 text-[#ff9aa4]">
+          <XIcon size={18} weight="bold" /> {no} · not enough
+        </span>
+      )
+      break
+    case 'late':
+      tone = 'var(--color-stage-500)'
+      heading = `${who} picked`
+      status = (
+        <span className="inline-flex items-center gap-1.5 text-ink-soft">
+          <HourglassIcon size={18} weight="bold" /> {no} on the board · too slow
+        </span>
+      )
+      break
+    default:
+      status = (
         <span className="inline-flex items-center gap-2 text-gold">
           Checking the board <Dots />
         </span>
-      ),
-    }
-  } else if (r.phase === 'correct') {
-    status = {
-      tone: 'var(--color-correct)',
-      node: (
-        <span className="inline-flex items-center gap-1.5 text-correct">
-          <CheckIcon size={18} weight="bold" /> {r.isSteal ? 'Stolen!' : 'On the board'} · +{r.awarded}
-        </span>
-      ),
-    }
-  } else if (r.phase === 'late') {
-    const onBoard = sub.match !== null
-    const same = onBoard && r.tiles[sub.match!].kind !== 'late'
-    status = onBoard
-      ? {
-          tone: 'var(--color-stage-500)',
-          node: (
-            <span className="inline-flex items-center gap-1.5 text-ink-soft">
-              <HourglassIcon size={18} weight="bold" /> {same ? 'Same answer' : 'On the board'} · too slow
-            </span>
-          ),
-        }
-      : {
-          tone: 'var(--color-wrong)',
-          node: (
-            <span className="inline-flex items-center gap-1.5 text-[#ff9aa4]">
-              <XIcon size={18} weight="bold" /> Not on the board either
-            </span>
-          ),
-        }
-  } else {
-    status = {
-      tone: 'var(--color-wrong)',
-      node: (
-        <span className="inline-flex items-center gap-1.5 text-[#ff9aa4]">
-          <XIcon size={18} weight="bold" /> Not on the board
-        </span>
-      ),
-    }
+      )
   }
 
-  const who = p === 0 ? 'You' : player.name
-  const heading = r.isSteal ? `${who} ${p === 0 ? 'steal' : 'steals'} with` : r.phase === 'late' ? `${who} said` : `${who} ${p === 0 ? 'were' : 'was'} first`
-  const shown = sub.match !== null && r.phase !== 'reveal' ? q.answers[sub.match].text || sub.text : sub.text
-
   return (
-    <DeckCard tone={status.tone} className="border-2">
+    <DeckCard tone={tone} className="border-2 [@media(max-height:700px)]:py-2">
       <div className="flex items-center gap-2">
         <PlayerAvatar player={p} variant={player.avatar} size={30} mood={r.phase === 'wrong' ? 'sad' : 'happy'} />
         <p className="flex-1 truncate font-display text-sm font-extrabold uppercase tracking-[0.14em]" style={{ color }}>
@@ -204,14 +206,15 @@ function RevealCallout({ r }: { r: RoundState }) {
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: 'spring', damping: 13, stiffness: 260 }}
         className={cn(
-          'my-0.5 truncate text-center font-display text-[2.5rem] font-black uppercase italic leading-tight',
+          'my-0.5 text-center font-display font-black uppercase italic leading-[1.1] text-balance [@media(max-height:700px)]:text-[1.5rem]',
+          size,
           r.phase === 'wrong' ? 'text-[#ff9aa4] line-through decoration-4' : 'text-ink',
         )}
       >
-        “{shown}”
+        “{said}”
       </motion.p>
       <p className="text-center font-display text-lg font-extrabold uppercase tracking-wider" role="status">
-        {status.node}
+        {status}
       </p>
       {r.phase === 'correct' && r.streakBonus && (
         <p className="mt-1.5 flex items-center justify-center gap-1.5 rounded-full bg-ember/20 py-1 font-display text-sm font-extrabold uppercase tracking-wider text-gold">
@@ -222,12 +225,15 @@ function RevealCallout({ r }: { r: RoundState }) {
   )
 }
 
-function StealCard({ r, onAnswer }: { r: RoundState; onAnswer: () => void }) {
+/** The reply: one player's single chance to beat the answer that is held. */
+function StealCard({ r, onChoose }: { r: RoundState; onChoose: () => void }) {
   const { state } = useGame()
   const p = r.stealBy!
   const player = state.players[p]
   const mine = p === 0
-  const typing = useOpponentTyping(r)
+  const choosing = useOpponentChoosing(r)
+  const slot = heldSlot(r)
+  const held = slot >= 0 ? r.def.question.answers[slot].text : ''
   return (
     <DeckCard tone="var(--color-ember)" className="border-2">
       <motion.p
@@ -236,22 +242,22 @@ function StealCard({ r, onAnswer }: { r: RoundState; onAnswer: () => void }) {
         transition={{ type: 'spring', damping: 11 }}
         className="ember-text text-center font-display text-4xl font-black uppercase italic leading-none"
       >
-        Steal!
+        Steal chance!
       </motion.p>
-      <p className="mb-2 mt-1 text-center font-display text-lg font-extrabold uppercase tracking-wide" style={{ color: colorOf(p) }}>
-        {mine ? 'You have' : `${player.name} has`} a chance to steal
+      <p className="mb-2 mt-1 text-center font-display text-lg font-extrabold uppercase leading-tight tracking-wide text-balance" style={{ color: colorOf(p) }}>
+        {mine ? 'Pick' : `${player.name} needs`} a higher answer than “{held}”
       </p>
       {!r.stealOpen ? (
         <p className="flex items-center justify-center gap-2 text-sm font-bold text-ink-soft">
           {mine ? 'Your' : `${player.name}'s`} answer is already in <Dots />
         </p>
       ) : mine ? (
-        <Button variant={variantOf(p)} size="lg" block className="h-16 text-2xl" onClick={onAnswer}>
-          <KeyboardIcon size={24} weight="bold" /> Answer
+        <Button variant={variantOf(p)} size="lg" block className="h-16 text-2xl" onClick={onChoose} aria-label="Show the choices">
+          <HandTapIcon size={24} weight="bold" /> Choose
         </Button>
       ) : (
         <p className="flex items-center justify-center gap-2 font-bold text-ink-soft" role="status">
-          {player.name} is {typing ? 'typing' : 'thinking'} <Dots />
+          {player.name} is {choosing ? 'choosing' : 'thinking'} <Dots />
         </p>
       )}
     </DeckCard>
@@ -270,9 +276,9 @@ function OutcomeCard({ r }: { r: RoundState }) {
           <PlayerAvatar player={w} variant={state.players[w].avatar} size={44} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-display text-2xl font-black uppercase italic leading-none" style={{ color: colorOf(w) }}>
-              {w === 0 ? 'You' : state.players[w].name} {r.isSteal ? (w === 0 ? 'steal it' : 'steals it') : w === 0 ? 'take it' : 'takes it'}
+              {w === 0 ? 'You' : state.players[w].name} {r.stolen ? (w === 0 ? 'steal it' : 'steals it') : w === 0 ? 'take it' : 'takes it'}
             </p>
-            <p className="text-sm font-bold text-ink-muted">{last ? 'Sudden death winner' : `Round ${r.number} · ${r.isSteal ? 'stolen' : 'face-off'}`}</p>
+            <p className="text-sm font-bold text-ink-muted">{last ? 'Sudden death winner' : `Round ${r.number} · ${r.stolen ? 'stolen' : 'face-off'}`}</p>
           </div>
           <span className="font-display text-4xl font-black italic text-gold">+{r.awarded}</span>
         </div>
@@ -289,10 +295,10 @@ function OutcomeCard({ r }: { r: RoundState }) {
   )
 }
 
-function Deck({ r, onAnswer }: { r: RoundState; onAnswer: () => void }) {
+function Deck({ r, onChoose }: { r: RoundState; onChoose: () => void }) {
   const { state } = useGame()
   const key =
-    r.phase === 'reveal' || r.phase === 'correct' || r.phase === 'wrong' || r.phase === 'late'
+    r.phase === 'reveal' || r.phase === 'correct' || r.phase === 'held' || r.phase === 'wrong' || r.phase === 'late'
       ? `callout-${r.current?.player}-${r.current?.at}`
       : r.phase === 'boardReveal' || r.phase === 'done'
         ? 'outcome'
@@ -307,8 +313,8 @@ function Deck({ r, onAnswer }: { r: RoundState; onAnswer: () => void }) {
       body = (
         <DeckCard className="text-center">
           <p className="font-display text-2xl font-black uppercase italic text-ink">Get ready</p>
-          <p className="text-sm font-bold text-ink-muted">
-            Face-off: the first answer on the board wins{r.def.multiplier > 1 ? ` · every answer ×${r.def.multiplier}` : ''}.
+          <p className="text-sm font-bold text-ink-muted text-balance">
+            First to lock an answer sets the bar. Only a higher answer beats it{r.def.multiplier > 1 ? ` · every answer ×${r.def.multiplier}` : ''}.
           </p>
           <div className="mt-2 flex justify-center gap-2">
             {([0, 1] as PlayerId[]).map((p) => (
@@ -324,33 +330,38 @@ function Deck({ r, onAnswer }: { r: RoundState; onAnswer: () => void }) {
       body = (
         <motion.div initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="flex flex-col gap-1.5">
           <div className="grid grid-cols-2 gap-2 max-[359px]:grid-cols-1">
-            <Lane r={r} p={0} onAnswer={onAnswer} />
-            <Lane r={r} p={1} onAnswer={onAnswer} />
+            <Lane r={r} p={0} onChoose={onChoose} />
+            <Lane r={r} p={1} onChoose={onChoose} />
           </div>
-          <p className="text-center text-xs font-bold uppercase tracking-wider text-ink-muted">First correct answer wins the round</p>
+          <p className="text-center text-xs font-bold uppercase tracking-wider text-ink-muted">The top answer wins outright · anything else can be beaten</p>
         </motion.div>
       )
       break
     case 'reveal':
     case 'correct':
+    case 'held':
     case 'wrong':
     case 'late':
       body = <RevealCallout r={r} />
       break
     case 'steal':
-      body = <StealCard r={r} onAnswer={onAnswer} />
+      body = <StealCard r={r} onChoose={onChoose} />
       break
-    case 'timeUp':
+    case 'timeUp': {
+      const slot = heldSlot(r)
       body = (
         <DeckCard tone="var(--color-wrong)" className="border-2 text-center">
           <HourglassIcon size={34} weight="fill" className="mx-auto text-wrong" />
           <p className="font-display text-4xl font-black uppercase italic leading-none text-ink">Time's up!</p>
           <p className="text-sm font-bold text-ink-muted">
-            {r.stealBy !== null ? `${r.stealBy === 0 ? 'You' : state.players[r.stealBy].name} ran out of time.` : 'Nobody locked in an answer.'}
+            {r.stealBy !== null
+              ? `${r.stealBy === 0 ? 'You' : state.players[r.stealBy].name} ran out of time.${slot >= 0 ? ` “${r.def.question.answers[slot].text}” stands.` : ''}`
+              : 'Nobody locked in an answer.'}
           </p>
         </DeckCard>
       )
       break
+    }
     default:
       body = <OutcomeCard r={r} />
   }
@@ -364,33 +375,28 @@ function Deck({ r, onAnswer }: { r: RoundState; onAnswer: () => void }) {
   )
 }
 
-/* ---------------------------- answer sheet ---------------------------- */
+/* ---------------------------- the choices ---------------------------- */
 
-const POWERUPS = [
-  { id: 'freeze', label: 'Freeze', note: '+3s', icon: SnowflakeIcon },
-  { id: 'double', label: 'Double', note: 'Soon', icon: LightningIcon },
-  { id: 'second', label: '2nd guess', note: 'Soon', icon: CopyIcon },
-  { id: 'peek', label: 'Peek', note: 'Soon', icon: EyeIcon },
-] as const
-
-function AnswerSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
-  const { state, showToast, react, lockAnswer, sendTyping, freezeClock, draft, setDraft } = useGame()
-  const inputId = useId()
+/**
+ * The board's answers as buttons. Tap one to pick it, then lock it in; tapping
+ * the same one again locks it too. Nothing here says what a choice is worth:
+ * the phone is not told until the server turns that answer over.
+ */
+function ChoiceSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
+  const { state, showToast, lockAnswer, sendChoosing, freezeClock } = useGame()
   const titleId = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [sent, setSent] = useState(false)
+  const [selected, setSelected] = useState<number | null>(null)
+  const [sending, setSending] = useState(false)
   const p = state.players[0]
   const opp = state.players[1]
   const color = colorOf(0)
-  const sub = r.subs.find((s) => s.player === 0 && (r.phase === 'faceoff' || r.phase === 'steal'))
   const steal = r.phase === 'steal'
-  const running = answerOpen(r) && !state.paused
-  const now = useNow(running, 200)
-  const left = r.deadline !== null ? Math.max(0, r.deadline - (r.frozenAt ?? (state.paused ? state.pausedAt ?? now : now))) : 0
-
-  useEffect(() => {
-    if (!sub) inputRef.current?.focus()
-  }, [sub])
+  // These buttons stay on screen for a moment while the sheet slides away, still
+  // holding the round as it was when it was this player's turn. Whether a press
+  // may still count is read from the round as it is now.
+  const running = state.round !== null && myTurn(state.round) && !state.paused
+  const slot = heldSlot(r)
+  const held = slot >= 0 ? r.def.question.answers[slot].text : ''
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -398,25 +404,38 @@ function AnswerSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const lock = (e: FormEvent) => {
-    e.preventDefault()
-    if (!draft.trim()) {
-      inputRef.current?.focus()
-      return
-    }
+  // A lock that lands closes these choices, because the round moves on. If it
+  // does not (the game paused, or the server said no), let the player try again.
+  useEffect(() => {
+    if (!sending) return
+    const id = window.setTimeout(() => setSending(false), 1500)
+    return () => window.clearTimeout(id)
+  }, [sending])
+
+  const lock = (option: number) => {
+    if (!running || sending) return
     // The server decides what happens next, including whether we were first.
-    setSent(true)
-    lockAnswer(draft)
+    setSending(true)
+    lockAnswer(option)
   }
 
-  const activatePower = (id: string) => {
-    if (id === 'freeze') {
-      if (p.freezeUsed) showToast('Freeze already used this game')
-      else {
-        freezeClock()
-        showToast('Clock frozen · +3 seconds for both of you')
-      }
-    } else showToast('Power-ups arrive in a future version')
+  const choose = (option: number) => {
+    if (!running || sending) return
+    if (selected === option) {
+      lock(option)
+      return
+    }
+    setSelected(option)
+    sendChoosing()
+  }
+
+  const freeze = () => {
+    if (p.freezeUsed) {
+      showToast('Freeze already used this game')
+      return
+    }
+    freezeClock()
+    showToast('Clock frozen · +3 seconds for both of you')
   }
 
   return (
@@ -427,106 +446,77 @@ function AnswerSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
       initial={{ y: '100%' }}
       animate={{ y: 0, transition: { type: 'spring', damping: 30, stiffness: 340 } }}
       exit={{ y: '100%', transition: { duration: 0.18, ease: 'easeIn' } }}
-      className="safe-bottom absolute inset-x-0 bottom-0 z-20 rounded-t-[30px] border-t-2 bg-stage-850 px-4 pt-3 shadow-[0_-24px_60px_-12px_rgba(0,0,0,0.7)]"
+      className="safe-bottom absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2.5 rounded-t-[30px] border-t-2 bg-stage-850 px-4 pt-3 shadow-[0_-24px_60px_-12px_rgba(0,0,0,0.7)]"
       style={{ borderColor: color }}
     >
       <div className="flex items-center gap-2">
-        <PlayerAvatar player={0} variant={p.avatar} size={32} />
-        <p id={titleId} className="flex-1 truncate font-display text-lg font-extrabold uppercase tracking-[0.12em]" style={{ color }}>
-          {sub ? 'Locked' : steal ? 'Steal it!' : 'Your answer?'}
-        </p>
+        <div className="min-w-0 flex-1">
+          <p id={titleId} className="truncate font-display text-xl font-extrabold uppercase leading-none tracking-[0.1em]" style={{ color }}>
+            {steal ? 'Steal it' : 'Pick your answer'}
+          </p>
+          <p className="truncate text-xs font-bold text-ink-muted">{steal ? `Beat “${held}” · No. ${slot + 1}` : 'Aim for the most popular'}</p>
+        </div>
+        <button
+          type="button"
+          onClick={freeze}
+          aria-label={p.freezeUsed ? 'Freeze already used' : 'Freeze: adds 3 seconds to the clock, once a game'}
+          className={cn(
+            'flex h-11 shrink-0 items-center gap-1 rounded-xl border px-2 font-display text-sm font-extrabold uppercase leading-none',
+            p.freezeUsed ? 'border-white/10 bg-stage-800 text-ink-muted opacity-70' : 'border-p2/60 bg-p2/15 text-p2',
+          )}
+        >
+          <SnowflakeIcon size={18} weight="bold" /> {p.freezeUsed ? 'Used' : '+3s'}
+        </button>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Hide answer panel"
-          className="grid size-11 place-items-center rounded-full bg-stage-700 text-ink-soft hover:text-ink"
+          aria-label="Hide the choices"
+          className="grid size-11 shrink-0 place-items-center rounded-full bg-stage-700 text-ink-soft hover:text-ink"
         >
           <XIcon size={20} weight="bold" />
         </button>
       </div>
 
-      {sub ? (
-        <div className="flex flex-col items-center gap-1 py-3 text-center">
-          <p className="inline-flex items-center gap-1.5 font-display text-base font-extrabold uppercase tracking-[0.2em] text-correct">
-            <CheckIcon size={18} weight="bold" /> Answer locked
-          </p>
-          <motion.p initial={{ scale: 1.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="max-w-full truncate font-display text-5xl font-black uppercase italic leading-tight text-ink">
-            “{sub.text}”
-          </motion.p>
-          <p className="font-display text-3xl font-extrabold tabular text-ink-soft">{fmtTime(left)}</p>
-          <p className="flex items-center gap-2 text-base font-bold text-ink-soft" role="status">
-            Waiting for the host to check it <Dots />
-          </p>
-          <div className="mt-2 flex gap-1.5" role="group" aria-label="React while you wait">
-            {['😎', '🔥', '👀', '😱'].map((e) => (
-              <button
-                key={e}
-                type="button"
-                onClick={() => react(0, e)}
-                aria-label={`Send ${e}`}
-                className="grid size-11 place-items-center rounded-2xl border border-white/10 bg-stage-800 text-xl active:scale-90"
-              >
-                {e}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <form onSubmit={lock} className="flex flex-col gap-3 pb-2 pt-3">
-          <label htmlFor={inputId} className="sr-only">
-            Your answer
-          </label>
-          <input
-            ref={inputRef}
-            id={inputId}
-            value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value)
-              sendTyping()
-            }}
-            maxLength={32}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="characters"
-            spellCheck={false}
-            enterKeyHint="go"
-            placeholder="Your answer…"
-            className="h-16 w-full rounded-2xl border-2 bg-stage-950 px-4 font-display text-3xl font-extrabold uppercase tracking-wide text-ink outline-none"
-            style={{ borderColor: color, boxShadow: `0 0 0 4px color-mix(in oklab, ${color} 22%, transparent), 0 0 30px -6px ${color}` }}
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <span className={cn('font-display text-4xl font-black tabular', left <= 5000 ? 'text-[#ff8f99]' : 'text-ink')} aria-hidden="true">
-              {fmtTime(left)}
-            </span>
-            <div className="ml-auto flex gap-1" role="group" aria-label="Power-ups">
-              {POWERUPS.map(({ id, label, note, icon: Icon }) => {
-                const available = id === 'freeze' && !p.freezeUsed
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => activatePower(id)}
-                    aria-label={`${label} — ${id === 'freeze' ? (p.freezeUsed ? 'used' : 'adds 3 seconds') : 'coming soon'}`}
-                    className={cn(
-                      'flex size-12 flex-col items-center justify-center rounded-xl border text-[0.6rem] font-extrabold uppercase leading-none',
-                      available ? 'border-p2/60 bg-p2/15 text-p2' : 'border-white/10 bg-stage-800 text-ink-muted opacity-70',
-                    )}
-                  >
-                    <Icon size={18} weight="bold" />
-                    <span className="mt-0.5">{id === 'freeze' && p.freezeUsed ? 'Used' : note}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-          <Button type="submit" variant={variantOf(0)} size="xl" block disabled={!running || sent}>
-            <LockSimpleIcon size={24} weight="fill" /> {sent ? 'Locking…' : 'Lock answer'}
-          </Button>
-          <p className="text-center text-xs font-bold uppercase tracking-wider text-ink-muted" aria-live="polite">
-            {opp.name} can see that you are typing, not what.
-          </p>
-        </form>
-      )}
+      <div role="group" aria-label={steal ? `Answers that might beat ${held}` : 'Answers to choose from'} className="grid grid-cols-2 gap-2">
+        {r.options.map((o, i) => {
+          // Already turned over: it is the answer on the board that has to be beaten.
+          const taken = o.tile !== null
+          const on = selected === i
+          return (
+            <button
+              key={i}
+              type="button"
+              aria-pressed={on}
+              aria-label={taken ? `${o.text}, already on the board` : o.text}
+              disabled={taken || !running || sending}
+              onClick={() => choose(i)}
+              className={cn(
+                'relative flex min-h-14 items-center justify-center rounded-2xl border-2 px-2.5 py-1.5 text-center font-display text-[1.1rem] font-extrabold uppercase leading-[1.05] tracking-wide text-balance transition-[transform,background-color,border-color,color] duration-100 last:odd:col-span-2 enabled:active:scale-[0.97] [@media(max-height:700px)]:min-h-12',
+                taken
+                  ? 'border-gold/40 bg-stage-900 text-ink-muted line-through'
+                  : on
+                    ? 'text-stage-950'
+                    : 'border-white/15 bg-stage-800 text-ink disabled:opacity-60',
+              )}
+              style={on && !taken ? { borderColor: color, background: color, boxShadow: `0 0 0 4px color-mix(in oklab, ${color} 25%, transparent)` } : undefined}
+            >
+              {o.text}
+              {taken && (
+                <span className="absolute -top-2 right-2 rounded-full bg-gold px-1.5 py-0.5 text-[0.65rem] font-extrabold leading-none tracking-wider text-stage-950">
+                  No. {o.tile! + 1}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      <Button variant={variantOf(0)} size="xl" block disabled={selected === null || !running || sending} onClick={() => selected !== null && lock(selected)}>
+        <LockSimpleIcon size={24} weight="fill" /> {sending ? 'Locking…' : selected === null ? 'Tap an answer' : 'Lock it in'}
+      </Button>
+      <p className="pb-1 text-center text-xs font-bold uppercase tracking-wider text-ink-muted [@media(max-height:700px)]:hidden" aria-live="polite">
+        {opp.name} cannot see what you pick.
+      </p>
     </motion.div>
   )
 }
@@ -539,17 +529,16 @@ export function Round() {
   const lastRound = useRef(state.round)
   if (state.round) lastRound.current = state.round
   const r = lastRound.current!
-  const [sheetOpen, setSheetOpen] = useState(false)
   const shake = useAnimationControls()
   const theme = r.def.kind === 'final' ? 'final' : r.def.kind === 'sudden' ? 'sudden' : 'default'
-  const oppTyping = useOpponentTyping(r)
+  const oppChoosing = useOpponentChoosing(r)
 
-  // Close the answer panel once answering is over: the reveal takes the stage.
-  useEffect(() => {
-    if (!sheetOpen) return
-    const stillAnswering = r.phase === 'faceoff' || (r.phase === 'steal' && r.stealOpen && r.stealBy === 0)
-    if (!stillAnswering) setSheetOpen(false)
-  }, [r.phase, r.stealOpen, r.stealBy, sheetOpen])
+  // The choices come up by themselves whenever it is this player's turn to
+  // answer, and go away when it stops being. A player can put them aside to look
+  // at the board; that lasts until the next time answers open.
+  const turn = myTurn(r) ? `${r.def.question.id}:${r.phase}` : ''
+  const [putAside, setPutAside] = useState('')
+  const sheetOpen = turn !== '' && putAside !== turn
 
   useEffect(() => {
     if (r.phase === 'wrong') void shake.start({ x: [0, -12, 10, -8, 6, -3, 0], transition: { duration: 0.5 } })
@@ -558,17 +547,18 @@ export function Round() {
   const status = ([0, 1] as PlayerId[]).map((p): ChipStatus => {
     if (r.winner === p) return 'winner'
     if (r.struck.includes(p)) return 'struck'
-    if (r.phase === 'faceoff') return hasSub(r, p) ? 'locked' : p === 1 && oppTyping ? 'thinking' : 'idle'
-    return 'idle'
+    if (hasSub(r, p)) return 'locked'
+    return p === 1 && oppChoosing ? 'thinking' : 'idle'
   }) as [ChipStatus, ChipStatus]
 
   const showTimer = r.deadline !== null && (r.phase === 'faceoff' || (r.phase === 'steal' && r.stealOpen))
   const hostSmall = r.phase === 'faceoff' || (r.phase === 'steal' && r.stealOpen)
   const countdownMs = r.phase === 'countdown' && r.nextAt !== null ? r.nextAt - r.phaseStart : 3300
+  const slot = heldSlot(r)
 
   return (
     <motion.div animate={shake} className="relative h-full">
-      <ScreenShell className="gap-2.5">
+      <ScreenShell className="gap-2.5 [@media(max-height:700px)]:gap-1.5">
         <TopBar
           left={<RoundChip r={r} />}
           title={<RoundBadge r={r} />}
@@ -586,19 +576,21 @@ export function Round() {
           initial={{ y: 14, opacity: 0, filter: 'blur(6px)' }}
           animate={{ y: 0, opacity: 1, filter: 'blur(0px)' }}
           transition={{ delay: 0.25, duration: 0.45 }}
-          className="px-1 text-center font-display text-[1.7rem] font-extrabold uppercase leading-[1.02] tracking-wide text-ink text-balance"
+          className="px-1 text-center font-display text-[1.7rem] font-extrabold uppercase leading-[1.02] tracking-wide text-ink text-balance [@media(max-height:700px)]:text-[1.3rem]"
         >
           {r.def.question.prompt}
         </motion.h2>
         <AnswerBoard question={r.def.question} tiles={r.tiles} players={state.players} theme={theme} compact />
         <div className="mt-auto">
-          <Deck r={r} onAnswer={() => setSheetOpen(true)} />
+          <Deck r={r} onChoose={() => setPutAside('')} />
         </div>
       </ScreenShell>
 
       <AnimatePresence>{r.phase === 'countdown' && <CountdownOverlay key="countdown" phaseStart={r.phaseStart} duration={countdownMs} />}</AnimatePresence>
-      <AnimatePresence>{r.phase === 'wrong' && <StrikeOverlay key={r.phaseStart} />}</AnimatePresence>
-      <AnimatePresence>{sheetOpen && <AnswerSheet key="sheet" r={r} onClose={() => setSheetOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {r.phase === 'wrong' && <StrikeOverlay key={r.phaseStart} label={slot >= 0 ? `“${r.def.question.answers[slot].text}” stands` : undefined} />}
+      </AnimatePresence>
+      <AnimatePresence>{sheetOpen && <ChoiceSheet key={turn} r={r} onClose={() => setPutAside(turn)} />}</AnimatePresence>
     </motion.div>
   )
 }

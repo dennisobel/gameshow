@@ -3,14 +3,18 @@ package live
 // What a phone is told.
 //
 // The engine knows everything: the whole board, both locked answers, who is
-// typing. A View is the part one player is allowed to know. Three rules shape it:
+// choosing. A View is the part one player is allowed to know. Four rules shape it:
 //
 //  1. The viewer is always player 0. Each player sees themselves on the left, so
 //     the view swaps the seats for whoever is at seat 1. Nothing in the browser
 //     has to know which seat it holds.
-//  2. A board slot's text is withheld until it is earned or the round closes.
-//  3. The other player's locked answer is just "locked" until the reveal. They
-//     can see you are typing, and that you locked in. Never what you wrote.
+//  2. The choices are not sent until answers open. Nobody gets a head start by
+//     reading them while the host is still asking the question.
+//  3. A choice is words and nothing else. Which board slot it is, and so what it
+//     is worth, is sent only once that slot has been turned over. The board's
+//     own text for a slot is withheld until then too.
+//  4. The other player's locked answer is just "locked" until it goes on stage.
+//     They can see you are choosing, and that you locked in. Never which one.
 //
 // Those rules are the whole point of running the match on a server, so they are
 // tested directly (view_test.go) rather than assumed.
@@ -24,16 +28,22 @@ type PlayerView struct {
 }
 
 type AnswerView struct {
-	Text    string   `json:"text"`
-	Points  int      `json:"points"`
-	Aliases []string `json:"aliases"`
+	Text   string `json:"text"`
+	Points int    `json:"points"`
 }
 
 type QuestionView struct {
 	ID      string       `json:"id"`
 	Prompt  string       `json:"prompt"`
 	Answers []AnswerView `json:"answers"`
-	Decoys  []string     `json:"decoys"`
+}
+
+// OptionView is one button.
+type OptionView struct {
+	Text string `json:"text"`
+	// Tile is the board slot this choice turned out to be. Null until that slot
+	// is face up.
+	Tile *int `json:"tile"`
 }
 
 type DefView struct {
@@ -44,11 +54,14 @@ type DefView struct {
 }
 
 type SubView struct {
-	Player int    `json:"player"`
-	Text   string `json:"text"`
-	At     int64  `json:"at"`
-	Match  *int   `json:"match"`
-	Steal  bool   `json:"steal"`
+	Player int `json:"player"`
+	// Option is the button that was pressed: always known to the player who
+	// pressed it, and to the other player once the answer is on stage.
+	Option *int  `json:"option"`
+	At     int64 `json:"at"`
+	// Tile is the board slot it turned out to be, once that slot is face up.
+	Tile  *int `json:"tile"`
+	Steal bool `json:"steal"`
 }
 
 type TileView struct {
@@ -58,29 +71,32 @@ type TileView struct {
 }
 
 type RoundView struct {
-	Def         DefView    `json:"def"`
-	Number      int        `json:"number"`
-	Phase       Phase      `json:"phase"`
-	PhaseStart  int64      `json:"phaseStart"`
-	NextAt      *int64     `json:"nextAt"`
-	StartedAt   int64      `json:"startedAt"`
-	Deadline    *int64     `json:"deadline"`
-	Duration    int64      `json:"duration"`
-	FrozenAt    *int64     `json:"frozenAt"`
-	Subs        []SubView  `json:"subs"`
-	Current     *SubView   `json:"current"`
-	IsSteal     bool       `json:"isSteal"`
-	StealBy     *int       `json:"stealBy"`
-	StealOpen   bool       `json:"stealOpen"`
-	Tiles       []TileView `json:"tiles"`
-	Struck      []int      `json:"struck"`
-	Winner      *int       `json:"winner"`
-	Awarded     int        `json:"awarded"`
-	StreakBonus bool       `json:"streakBonus"`
-	// When each player's "typing" signal runs out, and for the computer, when
-	// it starts. Both are server times; zero means not typing.
-	TypingUntil [2]int64 `json:"typingUntil"`
-	TypingFrom  [2]int64 `json:"typingFrom"`
+	Def        DefView `json:"def"`
+	Number     int     `json:"number"`
+	Phase      Phase   `json:"phase"`
+	PhaseStart int64   `json:"phaseStart"`
+	NextAt     *int64  `json:"nextAt"`
+	StartedAt  int64   `json:"startedAt"`
+	Deadline   *int64  `json:"deadline"`
+	Duration   int64   `json:"duration"`
+	FrozenAt   *int64  `json:"frozenAt"`
+	// Options are the buttons, in the order to show them. Empty until answers open.
+	Options     []OptionView `json:"options"`
+	Subs        []SubView    `json:"subs"`
+	Current     *SubView     `json:"current"`
+	IsSteal     bool         `json:"isSteal"`
+	StealBy     *int         `json:"stealBy"`
+	StealOpen   bool         `json:"stealOpen"`
+	Stolen      bool         `json:"stolen"`
+	Tiles       []TileView   `json:"tiles"`
+	Struck      []int        `json:"struck"`
+	Winner      *int         `json:"winner"`
+	Awarded     int          `json:"awarded"`
+	StreakBonus bool         `json:"streakBonus"`
+	// When each player's "choosing" signal runs out, and for the computer, when
+	// it starts. Both are server times; zero means not choosing.
+	ChoosingUntil [2]int64 `json:"choosingUntil"`
+	ChoosingFrom  [2]int64 `json:"choosingFrom"`
 }
 
 type RecordView struct {
@@ -254,17 +270,18 @@ func (e *Engine) View(viewer int, now int64) View {
 func (e *Engine) roundView(viewer int, m func(int) int, mp func(int) *int) *RoundView {
 	r := e.round
 
+	faceUp := func(tile int) bool { return r.Tiles[tile].Kind != TileHidden }
+
 	subView := func(s *Sub) SubView {
-		// The other player's text stays hidden until it is revealed.
-		text := ""
+		sv := SubView{Player: m(s.Seat), At: s.At, Steal: s.Steal}
+		// The other player's choice stays hidden until it goes on stage.
 		if s.Seat == viewer || s.Revealed {
-			text = s.Text
+			sv.Option = ptr(s.Option)
 		}
-		var match *int
-		if s.Revealed && s.Match >= 0 {
-			match = ptr(s.Match)
+		if faceUp(s.Tile) {
+			sv.Tile = ptr(s.Tile)
 		}
-		return SubView{Player: m(s.Seat), Text: text, At: s.At, Match: match, Steal: s.Steal}
+		return sv
 	}
 
 	rv := &RoundView{
@@ -279,12 +296,23 @@ func (e *Engine) roundView(viewer int, m func(int) int, mp func(int) *int) *Roun
 		IsSteal:     r.IsSteal,
 		StealBy:     mp(r.StealBy),
 		StealOpen:   r.StealOpen,
+		Stolen:      r.Stolen,
 		Winner:      mp(r.Winner),
 		Awarded:     r.Awarded,
 		StreakBonus: r.StreakBonus,
+		Options:     []OptionView{},
 		Subs:        []SubView{},
 		Tiles:       make([]TileView, len(r.Tiles)),
 		Struck:      []int{},
+	}
+	if r.Phase != PhaseQuestion && r.Phase != PhaseCountdown {
+		for _, tile := range r.Options {
+			ov := OptionView{Text: r.Def.Answers[tile].Text}
+			if faceUp(tile) {
+				ov.Tile = ptr(tile)
+			}
+			rv.Options = append(rv.Options, ov)
+		}
 	}
 	for _, s := range r.Subs {
 		rv.Subs = append(rv.Subs, subView(s))
@@ -297,10 +325,10 @@ func (e *Engine) roundView(viewer int, m func(int) int, mp func(int) *int) *Roun
 		rv.Struck = append(rv.Struck, m(s))
 	}
 	for seat := 0; seat < 2; seat++ {
-		rv.TypingUntil[m(seat)] = r.TypingUntil[seat]
+		rv.ChoosingUntil[m(seat)] = r.ChoosingUntil[seat]
 		if p := r.bot[seat]; p != nil && !r.hasSub(seat) {
-			rv.TypingFrom[m(seat)] = p.TypingFrom
-			rv.TypingUntil[m(seat)] = p.At
+			rv.ChoosingFrom[m(seat)] = p.ChoosingFrom
+			rv.ChoosingUntil[m(seat)] = p.At
 		}
 	}
 
@@ -308,15 +336,15 @@ func (e *Engine) roundView(viewer int, m func(int) int, mp func(int) *int) *Roun
 	for i, a := range r.Def.Answers {
 		t := r.Tiles[i]
 		text := ""
-		if t.Kind != TileHidden {
+		if faceUp(i) {
 			text = a.Text
 		}
-		answers[i] = AnswerView{Text: text, Points: a.Points, Aliases: []string{}}
+		answers[i] = AnswerView{Text: text, Points: a.Points}
 		rv.Tiles[i] = TileView{Kind: t.Kind, By: mp(t.By), Points: t.Points}
 	}
 	rv.Def = DefView{
 		Kind: r.Def.Kind, Multiplier: r.Def.Multiplier, Seconds: r.Def.Seconds,
-		Question: QuestionView{ID: r.Def.QuestionID, Prompt: r.Def.Prompt, Answers: answers, Decoys: []string{}},
+		Question: QuestionView{ID: r.Def.QuestionID, Prompt: r.Def.Prompt, Answers: answers},
 	}
 	return rv
 }

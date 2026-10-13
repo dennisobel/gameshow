@@ -71,12 +71,12 @@ type persistItem struct {
 }
 
 type seatState struct {
-	token      string
-	userID     string
-	conn       *conn
-	lastSeen   time.Time
-	lastTyping int64
-	lastReact  int64
+	token        string
+	userID       string
+	conn         *conn
+	lastSeen     time.Time
+	lastChoosing int64
+	lastReact    int64
 }
 
 // Room is one game: two seats, one engine, one clock.
@@ -249,24 +249,31 @@ func (r *Room) handle(c *conn, m clientMsg) {
 		changed = true
 
 	case "lock":
-		if err := r.eng.Lock(seat, m.Text, now); err != nil {
+		option := -1
+		if m.Option != nil {
+			option = *m.Option
+		}
+		if err := r.eng.Lock(seat, option, now); err != nil {
 			code, msg := "refused", err.Error()
-			if errors.Is(err, ErrNotAccepting) {
+			switch {
+			case errors.Is(err, ErrNotAccepting):
 				code, msg = "too_late", "Too late: the round has moved on."
+			case errors.Is(err, ErrTaken):
+				code, msg = "taken", "The other player locked that one first."
 			}
 			c.trySend(errMsg(code, msg))
 			return
 		}
 		changed = true
 
-	case "typing":
+	case "choosing":
 		s := &r.seats[seat]
-		if now-s.lastTyping < 400 || !r.eng.Typing(seat, now) {
+		if now-s.lastChoosing < 400 || !r.eng.Choosing(seat, now) {
 			return
 		}
-		s.lastTyping = now
+		s.lastChoosing = now
 		if o := r.seats[other(seat)].conn; o != nil {
-			o.trySend(mustJSON(typingMsg{T: "typing", Until: now + r.eng.tm.TypingTTL}))
+			o.trySend(mustJSON(choosingMsg{T: "choosing", Until: now + r.eng.tm.ChoosingTTL}))
 		}
 		return
 

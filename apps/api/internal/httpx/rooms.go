@@ -19,10 +19,7 @@ import (
 func toRound(q store.Question, kind string, multiplier, seconds int) live.Round {
 	answers := make([]live.Answer, len(q.Answers))
 	for i, a := range q.Answers {
-		answers[i] = live.Answer{
-			ID: a.ID, Rank: a.Rank, Text: a.Text, Points: a.Points,
-			PanelCount: a.PanelCount, Aliases: a.Aliases,
-		}
+		answers[i] = live.Answer{ID: a.ID, Rank: a.Rank, Text: a.Text, Points: a.Points, PanelCount: a.PanelCount}
 	}
 	return live.Round{
 		QuestionID: q.ID, Prompt: q.Prompt, Kind: kind,

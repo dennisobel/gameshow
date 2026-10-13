@@ -1,11 +1,17 @@
 // Package live runs a match between two players.
 //
 // The match is decided here, on the server, and nowhere else. A browser sends
-// what its player did (pressed start, typed, locked an answer) and receives the
-// state of the show to draw. It never runs a clock, never judges an answer and
-// never sees a board slot it has not earned. That is what makes "whoever
-// answers first, answers first" true: there is exactly one clock, and it is
-// not on either player's phone.
+// what its player did (pressed start, chose an answer, locked it) and receives
+// the state of the show to draw. It never runs a clock, never judges an answer
+// and never learns where a choice sits on the board before it is turned over.
+// That is what makes "whoever answers first, answers first" true: there is
+// exactly one clock, and it is not on either player's phone.
+//
+// A round, in short. Each player is shown the board's own answers as buttons, in
+// a shuffled order and without their points. The first to lock one sets the bar.
+// If it is the top answer the round is theirs. If it is not, it is held on the
+// board and the other player gets one reply: a higher answer steals the round,
+// anything else leaves it with the player who was first.
 //
 // The Engine in this package is a pure state machine. It does no I/O, starts no
 // goroutines and reads no wall clock; every call is handed the time. That keeps
@@ -16,10 +22,8 @@ package live
 import (
 	"errors"
 	"math/rand/v2"
+	"sort"
 	"strings"
-	"unicode/utf8"
-
-	"github.com/dennisobel/gameshow/apps/api/internal/matching"
 )
 
 // Phase is a step within a round.
@@ -29,11 +33,12 @@ const (
 	PhaseQuestion    Phase = "question"    // the host reads the question
 	PhaseCountdown   Phase = "countdown"   // 3, 2, 1, go
 	PhaseFaceoff     Phase = "faceoff"     // both players race to lock an answer
-	PhaseReveal      Phase = "reveal"      // the first locked answer is shown
-	PhaseCorrect     Phase = "correct"     // it was on the board
-	PhaseWrong       Phase = "wrong"       // it was not: a strike
+	PhaseReveal      Phase = "reveal"      // a locked answer is on stage, about to be turned over
+	PhaseCorrect     Phase = "correct"     // the answer on stage takes the round
+	PhaseHeld        Phase = "held"        // the first answer is on the board, but it is not the top one
+	PhaseSteal       Phase = "steal"       // the other player gets one reply to beat it
+	PhaseWrong       Phase = "wrong"       // the reply did not beat it
 	PhaseLate        Phase = "late"        // the slower answer, shown after the round was decided
-	PhaseSteal       Phase = "steal"       // the other player gets a chance
 	PhaseTimeUp      Phase = "timeUp"      // nobody answered in time
 	PhaseBoardReveal Phase = "boardReveal" // the remaining answers flip
 	PhaseDone        Phase = "done"
@@ -62,17 +67,18 @@ const (
 	KindSudden = "sudden"
 )
 
-// Answer is one board slot, secret until it is earned or the round closes.
+// Answer is one board slot. Its text is offered as a choice once answers open;
+// where it sits on the board stays secret until it is turned over.
 type Answer struct {
 	ID         string
 	Rank       int
 	Text       string
 	Points     int // base points; the round's multiplier is applied on scoring
 	PanelCount int
-	Aliases    []string
 }
 
-// Round is one question with its board.
+// Round is one question with its board. Answers are kept best first: slot 0 is
+// the top answer, and a lower slot number always beats a higher one.
 type Round struct {
 	QuestionID string
 	Prompt     string
@@ -80,8 +86,6 @@ type Round struct {
 	Multiplier int
 	Seconds    int
 	Answers    []Answer
-
-	matchable []matching.Answer
 }
 
 // Deck is everything a match will ask: the regular rounds, then tie-breakers
@@ -101,10 +105,9 @@ func (d *Deck) prepare() {
 			if r.Seconds < 1 {
 				r.Seconds = 15
 			}
-			r.matchable = make([]matching.Answer, len(r.Answers))
-			for j, a := range r.Answers {
-				r.matchable[j] = matching.Answer{ID: a.ID, Rank: a.Rank, Text: a.Text, Points: a.Points, Aliases: a.Aliases}
-			}
+			// "Higher on the board" is decided by slot number, so the order is
+			// made certain here instead of trusted from whoever built the deck.
+			sort.SliceStable(r.Answers, func(a, b int) bool { return r.Answers[a].Rank < r.Answers[b].Rank })
 		}
 	}
 }
@@ -126,10 +129,13 @@ type TileKind string
 
 const (
 	TileHidden TileKind = "hidden"
-	TileWon    TileKind = "won"
-	TileStolen TileKind = "stolen"
-	TileLate   TileKind = "late"
-	TileBoard  TileKind = "board"
+	TileHeld   TileKind = "held"   // the first answer, face up and waiting to see if it is beaten
+	TileWon    TileKind = "won"    // took the round
+	TileStolen TileKind = "stolen" // took the round by beating the held answer
+	TileBeaten TileKind = "beaten" // was held, then beaten
+	TileShort  TileKind = "short"  // the reply that did not beat the held answer
+	TileLate   TileKind = "late"   // chosen after the top answer had already been taken
+	TileBoard  TileKind = "board"  // nobody chose it; turned over when the round closed
 )
 
 type Tile struct {
@@ -141,43 +147,78 @@ type Tile struct {
 // Sub is one locked answer.
 type Sub struct {
 	Seat int
-	Text string
-	At   int64 // ms after the answer window opened
-	// Match is the board index this answer reached, or -1. It is set even when
-	// that slot has already been taken, so "same answer" can be told apart from
-	// "not on the board".
-	Match    int
-	Steal    bool
-	Revealed bool // the other player may see the text
+	// Option is the button that was pressed: a position in RoundState.Options.
+	Option int
+	// Tile is the board slot behind that button.
+	Tile     int
+	At       int64 // ms after the answer window opened
+	Steal    bool  // this is the reply to a held answer
+	Revealed bool  // the other player may see which button it was
 	Recorded bool
 }
 
 // RoundState is a round in progress.
 type RoundState struct {
-	Def         *Round
-	Number      int
-	Phase       Phase
-	PhaseStart  int64
-	NextAt      int64 // 0 = nothing scheduled
-	StartedAt   int64
-	Deadline    int64 // 0 = no clock
-	Duration    int64
-	FrozenAt    int64 // 0 = the clock is running
-	Subs        []*Sub
-	Queue       []*Sub
-	Current     *Sub
-	IsSteal     bool
-	StealBy     int // seat, or -1
-	StealOpen   bool
-	Tiles       []Tile
-	Struck      []int
-	Winner      int // seat, or -1
-	Awarded     int
-	StreakBonus bool
-	TypingUntil [2]int64
-	TypingFrom  [2]int64
+	Def        *Round
+	Number     int
+	Phase      Phase
+	PhaseStart int64
+	NextAt     int64 // 0 = nothing scheduled
+	StartedAt  int64
+	Deadline   int64 // 0 = no clock
+	Duration   int64
+	FrozenAt   int64 // 0 = the clock is running
+	// Options is the order the choices are shown in: Options[i] is the board
+	// slot behind the i-th button. Shuffled for every round, so the position of
+	// a button says nothing about what it is worth.
+	Options []int
+	Subs    []*Sub
+	// Queued is an answer that reached the server while the first one was being
+	// turned over. It is never first; it is used as the reply, or shown as late.
+	Queued  *Sub
+	Current *Sub // the answer on stage
+	// Held is the first answer once it is on the board without being the top
+	// one. It takes the round unless the reply beats it.
+	Held          *Sub
+	IsSteal       bool // the answer on stage is the reply to the held one
+	StealBy       int  // the seat with the reply, or -1
+	StealOpen     bool
+	Stolen        bool // the reply won
+	Tiles         []Tile
+	Struck        []int // seats whose reply fell short
+	Winner        int   // seat, or -1
+	Awarded       int
+	StreakBonus   bool
+	ChoosingUntil [2]int64
+	ChoosingFrom  [2]int64
 
 	bot [2]*botPlan
+}
+
+// text is what a locked answer says.
+func (r *RoundState) text(s *Sub) string { return r.Def.Answers[s.Tile].Text }
+
+// taken reports whether somebody has already locked a board slot, whether or
+// not it has been turned over yet.
+func (r *RoundState) taken(tile int) bool {
+	for _, s := range r.Subs {
+		if s.Tile == tile {
+			return true
+		}
+	}
+	return false
+}
+
+// pick turns a pressed button into its board slot. An answer can be locked once.
+func (r *RoundState) pick(option int) (int, error) {
+	if option < 0 || option >= len(r.Options) {
+		return 0, ErrBadChoice
+	}
+	tile := r.Options[option]
+	if r.taken(tile) {
+		return 0, ErrTaken
+	}
+	return tile, nil
 }
 
 func (r *RoundState) hasSub(seat int) bool {
@@ -269,7 +310,8 @@ type Delta struct {
 var (
 	ErrNotAccepting    = errors.New("answers are not open right now")
 	ErrAlreadyLocked   = errors.New("you already locked an answer")
-	ErrEmptyAnswer     = errors.New("type an answer first")
+	ErrBadChoice       = errors.New("that is not one of the choices")
+	ErrTaken           = errors.New("the other player locked that answer first")
 	ErrPaused          = errors.New("the game is paused")
 	ErrWrongScreen     = errors.New("that is not possible right now")
 	ErrNeedBothSeats   = errors.New("waiting for the other player")
@@ -278,14 +320,6 @@ var (
 	ErrBotRoomOnly     = errors.New("only a game against the computer can be paused")
 	ErrNothingToDecide = errors.New("there is nothing to decide")
 )
-
-func tidy(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) > 32 {
-		s = string([]rune(s)[:32])
-	}
-	return s
-}
 
 func other(seat int) int { return 1 - seat }
 

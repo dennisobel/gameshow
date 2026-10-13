@@ -66,7 +66,7 @@ editor-token: ## Print an access token for a throwaway editor (for /v1/admin/rev
 	@sh scripts/editor-token.sh
 
 reset-players: ## Delete every player, game and match, keep the questions (make reset-players CONFIRM=yes)
-	@test "$(CONFIRM)" = "yes" || { echo "This deletes all players, games, matches and typed answers. Re-run with CONFIRM=yes"; exit 1; }
+	@test "$(CONFIRM)" = "yes" || { echo "This deletes all players, games, matches and the answers they gave. Re-run with CONFIRM=yes"; exit 1; }
 	$(COMPOSE) exec -T postgres psql -U $${POSTGRES_USER:-ontheboard} -d $${POSTGRES_DB:-ontheboard} -v ON_ERROR_STOP=1 -f - < apps/api/scripts/reset_players.sql
 
 test: test-api test-ai test-web ## Run every test suite

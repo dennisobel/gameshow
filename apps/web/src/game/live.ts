@@ -20,8 +20,8 @@ export interface Ticket {
 export interface LiveHandlers {
   onState(view: LiveView, room: RoomInfo, offset: number): void
   onStatus(status: LiveStatus): void
-  /** The other player is typing; `until` is in this phone's clock. */
-  onTyping(until: number): void
+  /** The other player is choosing an answer; `until` is in this phone's clock. */
+  onChoosing(until: number): void
   onReaction(emoji: string): void
   onError(code: string, message: string): void
   /** The room ended. `reason` says why, in the server's words. */
@@ -163,8 +163,8 @@ export class LiveConnection {
         this.samples = [...this.samples.filter((s) => Number.isFinite(s.rtt)).slice(-9), { rtt, offset: msg.s - (msg.c + rtt / 2) }]
         break
       }
-      case 'typing':
-        this.h.onTyping(msg.until - this.offset)
+      case 'choosing':
+        this.h.onChoosing(msg.until - this.offset)
         break
       case 'reaction':
         this.h.onReaction(msg.e)

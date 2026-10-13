@@ -31,14 +31,14 @@ export type HostEvent =
   | 'revealFirst'
   | 'revealOnly'
   | 'revealSteal'
-  | 'correct'
-  | 'wrong'
-  | 'stealChance'
-  | 'stealOpen'
-  | 'stealSuccess'
+  | 'topAnswer' // the first answer was the top one: the round is won
+  | 'held' // the first answer is on the board, but can be beaten
+  | 'stealChance' // the other player's reply was already in
+  | 'stealOpen' // the other player is asked for a reply
+  | 'stealSuccess' // the reply ranked higher
+  | 'notEnough' // the reply ranked lower
+  | 'holds' // the first answer was not beaten
   | 'late'
-  | 'lateSame'
-  | 'lateWrong'
   | 'timeUp'
   | 'stealTimeUp'
   | 'nobody'
@@ -70,20 +70,20 @@ const FUNNY: Record<HostEvent, string[]> = {
   doubleIntro: ['Round {nWord} is worth DOUBLE. No pressure.'],
   finalQuestion: ['Final round. Triple points. This is it.'],
   suddenQuestion: ['Sudden death. One answer. Winner takes all.'],
-  faceoff: ["Clock's running!", 'Go go go!', 'Type fast, think faster!'],
+  faceoff: ["Clock's running!", 'Go go go!', 'Pick fast, think faster!'],
   firstLock: ['{name} locks it in! Clock is ticking, {other}.', 'Ooh, {name} is fast! Your move, {other}.'],
   bothLocked: ["Both answers are in. Let's find out."],
-  revealFirst: ['{name} was first. {name} said... {answer}!'],
-  revealOnly: ['Only {name} locked in. {name} said... {answer}!'],
+  revealFirst: ['{name} was first. {name} says... {answer}!'],
+  revealOnly: ['Only {name} locked in. {name} says... {answer}!'],
   revealSteal: ['{name} goes for the steal with... {answer}!'],
-  correct: ["OH! That's on the board!", "YES! {answer} is on the board!"],
-  wrong: ["Nope. I'm afraid that's not there.", 'Oooh... not this time.'],
-  stealChance: ['{name}, this is your chance to steal!'],
-  stealOpen: ['{name}, steal it! You have ten seconds.'],
+  topAnswer: ['NUMBER ONE! {answer} is the top answer!', 'YES! {answer}! Top of the board!'],
+  held: ['{answer} is number {rank}. On the board... but it can be beaten.', 'Number {rank}! Good, {name}. Not unbeatable, though.'],
+  stealChance: ['{name} already locked in. Does it beat {answer}?'],
+  stealOpen: ['{name}, beat {answer} and the round is yours. Ten seconds!'],
   stealSuccess: ['STOLEN! {name} takes the points!', 'Snatched it! {answer} for {name}!'],
-  late: ['{name} had {answer} too. On the board, but too slow!'],
-  lateSame: ['{name} said {answer} as well. Great minds, slower fingers.'],
-  lateWrong: ['And {name} said {answer}... not there either.'],
+  notEnough: ['{answer} is only number {rank}. Not enough!', 'Oooh. Number {rank}. That does not beat {held}.'],
+  holds: ['{name} keeps the round with {answer}!', '{answer} stands. Points to {name}!'],
+  late: ['{name} went for {answer}. On the board, but too slow!'],
   timeUp: ["Time! Nobody locked in. Really? Nobody?"],
   stealTimeUp: ["Time's up, {name}. The steal slips away."],
   nobody: ['Nobody scores! The board keeps its secrets.'],
@@ -106,10 +106,12 @@ const DRAMATIC: Script = {
   intro: ['Welcome, {p1}! Versus... {p2}! {rounds} rounds. ONE winner.'],
   roundIntro: ['Round {nWord}. Everything hangs on this.'],
   faceoff: ['The clock... is... running.'],
-  correct: ['YES! It is ON. THE. BOARD!'],
-  wrong: ['No... It is not there. The crowd gasps.'],
-  stealChance: ['{name}. The door is open. STEAL IT.'],
+  topAnswer: ['YES! The NUMBER. ONE. ANSWER!'],
+  held: ['It is on the board. Number {rank}. But is it... enough?'],
+  stealOpen: ['{name}. The door is open. STEAL IT.'],
   stealSuccess: ['A daring steal! {name} seizes the points!'],
+  notEnough: ['No... Number {rank}. It is not enough. The crowd gasps.'],
+  holds: ['{answer} survives. The round belongs to {name}!'],
   roundWrapClose: ['This could decide the entire game.'],
   finalIntro: ['This... changes... EVERYTHING.'],
   winner: ['History is made! {name} is your champion!'],
@@ -121,10 +123,12 @@ const SARCASTIC: Script = {
   lobby: ['{p1} and {p2}. Well, this should be... something.'],
   intro: ['Welcome, {p1}. And {p2}, I suppose. {rounds} rounds. Try to keep up.'],
   faceoff: ['Take your time. Actually, please do not.'],
-  correct: ['Well, look at that. {answer} is actually on the board.'],
-  wrong: ['{answer}? Bold. Wrong, but bold.', "Nope. Did you even read the question?"],
-  stealChance: ['{name}, try not to fumble this steal.'],
+  topAnswer: ['Well, look at that. {answer} is actually number one.'],
+  held: ['{answer}. Number {rank}. Brave. Beatable, but brave.'],
+  stealOpen: ['{name}, try not to fumble this steal.'],
   stealSuccess: ['A steal. How rude. I love it.'],
+  notEnough: ['{answer}? Number {rank}. Bold. Lower, but bold.', 'That was the steal? Number {rank}?'],
+  holds: ['{name} keeps it. Nobody could do better, apparently.'],
   nobody: ['Nobody? Wow. The board is embarrassed for you.'],
   roundWrapClose: ['Close game. Almost like you are both trying.'],
   finalIntro: ['Final round. Please, surprise me.'],
@@ -136,10 +140,12 @@ const FRIENDLY: Script = {
   home: ["Hi there! Let's play something fun together."],
   lobby: ["{p1} and {p2}, great to have you both. Let's have fun!"],
   intro: ["Welcome, {p1} and {p2}! {rounds} rounds. Let's have a great game!"],
-  correct: ['Brilliant! {answer} is on the board!'],
-  wrong: ["Ah, so close! That one's not up there."],
-  stealChance: ["{name}, you've got a chance to steal it!"],
+  topAnswer: ['Brilliant! {answer} is the top answer!'],
+  held: ['Nice one! {answer} is number {rank}. Let us see if it holds.'],
+  stealOpen: ["{name}, you've got a chance to steal it!"],
   stealSuccess: ['Lovely steal, {name}!'],
+  notEnough: ['Ah, so close! {answer} is number {rank}, just not high enough.'],
+  holds: ['{answer} holds up. Well played, {name}!'],
   roundWrapClose: ["What a close game. You're both doing great!"],
   finalIntro: ['Last round, big points. You can do this!'],
   winner: ['Congratulations, {name}! What a game!'],

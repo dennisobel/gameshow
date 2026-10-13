@@ -53,8 +53,9 @@ type Report struct {
 	Skipped        int
 }
 
-// Normalize must agree with the matching package's normalisation of prompts,
-// because prompt_norm carries the uniqueness constraint.
+// normalizePrompt reduces a prompt to the form stored in prompt_norm, which
+// carries the uniqueness constraint: two prompts that differ only in case or
+// punctuation are the same question.
 func normalizePrompt(s string) string {
 	var b strings.Builder
 	prevSpace := true

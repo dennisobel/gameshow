@@ -1,40 +1,35 @@
 package live
 
-// A seat held by the computer plays through exactly the same Lock path as a
-// person: it is judged by the same matcher, scored by the same rules and is
-// bound by the same clock. It is labelled as the computer everywhere a player
+// A seat held by the computer plays through exactly the same Lock call as a
+// person: it presses one of the same buttons, is held to the same clock and is
+// scored by the same rules. It is labelled as the computer everywhere a player
 // can see it; nothing pretends it is somebody else.
 
 type botLevel struct {
-	accuracy float64 // chance of reaching for a real board answer
+	accuracy float64 // chance of reaching for the best answer still hidden
 	minMS    int64
 	maxMS    int64
 	giveUp   float64 // chance of not answering at all
 }
 
+// Reading five buttons and pressing one takes a person a couple of seconds, so
+// these are paced to be beatable: slower than a sharp player at the easy end,
+// faster than most people at the top.
 var botLevels = map[string]botLevel{
-	"easy":   {accuracy: 0.45, minMS: 6500, maxMS: 13000, giveUp: 0.12},
-	"medium": {accuracy: 0.60, minMS: 4500, maxMS: 11000, giveUp: 0.08},
-	"hard":   {accuracy: 0.74, minMS: 3500, maxMS: 9000, giveUp: 0.05},
-	"insane": {accuracy: 0.88, minMS: 2200, maxMS: 6500, giveUp: 0.02},
-}
-
-// Plausible answers that are almost never on a board. A wrong answer should
-// still look like an attempt.
-var nearMisses = []string{
-	"umbrella", "shoes", "glasses", "jacket", "lunch", "charger", "headphones",
-	"a hat", "sunglasses", "the dog", "my bag", "a book", "an umbrella",
-	"a towel", "the washing", "my watch", "a pen", "keys to the office",
+	"easy":   {accuracy: 0.40, minMS: 4200, maxMS: 9000, giveUp: 0.10},
+	"medium": {accuracy: 0.58, minMS: 3000, maxMS: 6500, giveUp: 0.06},
+	"hard":   {accuracy: 0.74, minMS: 2100, maxMS: 4800, giveUp: 0.03},
+	"insane": {accuracy: 0.90, minMS: 1300, maxMS: 3000, giveUp: 0.01},
 }
 
 type botPlan struct {
-	At         int64
-	Text       string
-	TypingFrom int64
+	At           int64
+	Option       int
+	ChoosingFrom int64
 }
 
-// planBots decides what each computer-held seat will say in the window that
-// just opened, and when. Called when a face-off or a steal window starts.
+// planBots decides which button each computer-held seat will press in the window
+// that just opened, and when. Called when a face-off or a reply window starts.
 func (e *Engine) planBots(steal bool, now int64) {
 	r := e.round
 	for seat := 0; seat < 2; seat++ {
@@ -45,11 +40,11 @@ func (e *Engine) planBots(steal bool, now int64) {
 		if steal && seat != r.StealBy {
 			continue
 		}
-		r.bot[seat] = e.planBot(seat, steal, now)
+		r.bot[seat] = e.planBot(steal, now)
 	}
 }
 
-func (e *Engine) planBot(seat int, steal bool, now int64) *botPlan {
+func (e *Engine) planBot(steal bool, now int64) *botPlan {
 	level, ok := botLevels[e.difficulty]
 	if !ok {
 		level = botLevels["medium"]
@@ -58,51 +53,59 @@ func (e *Engine) planBot(seat int, steal bool, now int64) *botPlan {
 	if e.rng.Float64() < level.giveUp {
 		return nil
 	}
-
-	text := nearMisses[e.rng.IntN(len(nearMisses))]
-	if e.rng.Float64() < level.accuracy {
-		if pick := e.weightedPick(r); pick != "" {
-			text = pick
-		}
+	option := e.botChoice(r, level.accuracy)
+	if option < 0 {
+		return nil
 	}
 
 	hi := min(level.maxMS, max(level.minMS+500, r.Duration-1200))
 	delay := level.minMS + e.rng.Int64N(max(1, hi-level.minMS))
 	if steal {
-		// A steal is a short window; never schedule past the end of it.
+		// A reply is a short window; never schedule past the end of it.
 		delay = min(delay, max(800, r.Duration-1500))
 	}
-	lead := min(2200, delay*6/10)
-	return &botPlan{At: now + delay, Text: text, TypingFrom: now + delay - lead}
+	lead := min(1800, delay*6/10)
+	return &botPlan{At: now + delay, Option: option, ChoosingFrom: now + delay - lead}
 }
 
-// weightedPick chooses an unclaimed board answer, favouring the popular ones: a
-// real opponent reaches for the obvious answer first.
-func (e *Engine) weightedPick(r *RoundState) string {
-	total := 0
-	for i, t := range r.Tiles {
-		if t.Kind == TileHidden {
-			total += r.Def.Answers[i].Points
+// botChoice picks a button. With the level's accuracy it is the best answer
+// still hidden. Otherwise it is one of the others, the popular ones more often:
+// a person who half knows the answer reaches for something plausible, not for
+// the bottom of the board.
+func (e *Engine) botChoice(r *RoundState, accuracy float64) int {
+	var open []int // board slots nobody has locked, best first
+	for i := range r.Tiles {
+		if !r.taken(i) {
+			open = append(open, i)
 		}
 	}
-	if total <= 0 {
-		return ""
+	if len(open) == 0 {
+		return -1
 	}
-	roll := e.rng.IntN(total)
-	for i, t := range r.Tiles {
-		if t.Kind != TileHidden {
-			continue
+	tile := open[0]
+	if rest := open[1:]; len(rest) > 0 && e.rng.Float64() >= accuracy {
+		total := 0
+		for _, i := range rest {
+			total += max(1, r.Def.Answers[i].Points)
 		}
-		a := r.Def.Answers[i]
-		roll -= a.Points
-		if roll < 0 {
-			// Answer in a player's words, not the board's: a bot that always
-			// types the exact board label is obviously a bot.
-			if len(a.Aliases) > 0 && e.rng.Float64() < 0.4 {
-				return a.Aliases[e.rng.IntN(len(a.Aliases))]
+		roll := e.rng.IntN(total)
+		for _, i := range rest {
+			roll -= max(1, r.Def.Answers[i].Points)
+			if roll < 0 {
+				tile = i
+				break
 			}
-			return a.Text
 		}
 	}
-	return ""
+	return r.optionOf(tile)
+}
+
+// optionOf finds the button that stands for a board slot, or -1.
+func (r *RoundState) optionOf(tile int) int {
+	for option, t := range r.Options {
+		if t == tile {
+			return option
+		}
+	}
+	return -1
 }

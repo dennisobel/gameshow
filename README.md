@@ -1,7 +1,7 @@
 # On The Board
 
 A two-player game show, hosted by an AI character called Nova. Players race to
-name the answers on a hidden board. The questions are written, survey-tested and
+pick the most popular answers on a hidden board. The questions are written, survey-tested and
 scored by an AI pipeline, then banked by category so a player can spin a fresh
 game and share it with a friend.
 
@@ -131,18 +131,36 @@ From there the server runs the show. The countdown, the clock, the reveals and
 the move to the next round all happen on the server and are pushed to both
 phones, so the two screens cannot disagree and nobody has to tap "next".
 
-**Who answers first.** Both players type at the same time. Each phone shows that
-the other player is *typing*, and then that they have *locked in*, but never what
-they wrote until it is revealed to both. The first answer to reach the server
-stops the clock on both screens:
+**How a round goes.** The host reads a question. When the countdown reaches GO,
+both phones show the same buttons: the answers on the board, in a shuffled order,
+with nothing to say which is worth most. Nobody types. Tap an answer to pick it,
+then **Lock it in** (tapping the picked answer a second time locks it too). Each
+phone shows that the other player is *choosing*, and then that they have *locked
+in*, but never which answer until it is revealed to both.
 
-- if it is on the board, that player wins the round, and the slower answer is shown
-  afterwards as "too slow";
-- if it is not, it is a strike, and the other player gets a ten-second steal.
+The first lock to reach the server stops the clock on both screens and sets the bar:
+
+- if it is the **top answer**, that player wins the round on the spot;
+- if it is anything else, it is turned over and **held**, and the other player gets
+  one reply: ten seconds to pick from the answers that are left. A **higher** answer
+  steals the round. A lower one, or no reply, leaves the round with the player who
+  was first.
+
+The winner scores the points of their own answer. If nobody locks before the clock
+runs out, nobody scores.
+
+Every button is a real answer, so no choice is "wrong". That is why being first is
+not enough by itself: a careless tap can be beaten, and only the top answer cannot.
 
 "First" means *first to reach the server*, not whose finger was quicker on a faster
 phone or network. There is no latency compensation, so a very slow connection is a
-real disadvantage (see Known limitations).
+real disadvantage (see Known limitations). Two locks a few milliseconds apart are
+both kept: the first one in sets the bar, and the second is that player's reply.
+
+**What a phone is told.** The server keeps the order of the board to itself. The
+choices are not sent until answers open, so nobody can read them while the host is
+still asking. They arrive as words only: where a choice sits on the board, and so
+what it is worth, is sent when that answer is turned over and not before.
 
 **If someone drops.** Losing signal pauses the show for both players, exactly where
 it stopped, for 30 seconds. If they return (or reload the page) they are put back
@@ -168,8 +186,8 @@ address can reach the game, so close it (Ctrl+C) when you are done, and set your
 ### Against the computer
 
 **Play computer** opens a room with the computer in the other seat. It is labelled
-as the computer everywhere, it is judged by exactly the same rules, and it can be
-paused. Difficulty is in Settings. These games do not count for the leaderboard.
+as the computer everywhere, it presses the same buttons under exactly the same
+rules, and it can be paused. Difficulty is in Settings. These games do not count for the leaderboard.
 
 ### Leaderboard and sharing
 
@@ -190,11 +208,6 @@ character cap (`VOICE_DAILY_CHARS`, default 2500) stops one session spending a p
 when it is used up, or the voice is unavailable for any reason, the browser's own
 voice takes over without interrupting the game. See `.env.example`.
 
-Answer judging is done by the server too. The board is never sent to a phone until
-a slot is won or the round closes. Matching is deliberately generous: plurals,
-typos, filler words and the phrasings real people use ("my mobile" for *Phone*) all
-count.
-
 ---
 
 ## Generating questions
@@ -202,7 +215,8 @@ count.
 A question is written, then **put to a simulated survey panel of 60 people**,
 then tallied into a board, then scored by a separate judge. The panel is what
 makes the boards good: points are a tally of the panel, the aliases are the
-phrasings the panel actually used, and a question whose answers scatter — or
+phrasings the panel actually used (kept for editors; play does not need them now
+that answers are chosen, not typed), and a question whose answers scatter — or
 whose top answer takes the whole room — is rejected on evidence rather than
 opinion.
 
@@ -286,7 +300,7 @@ for exactly this.
 
 ```bash
 make test        # all three suites
-make test-api    # Go: the match engine, rooms over WebSockets, matching, spin, auth, voice
+make test-api    # Go: the match engine, rooms over WebSockets, spin, auth, voice
 make test-ai     # Python: the whole generation graph, offline
 make test-web    # typecheck + production build
 ```
@@ -294,15 +308,17 @@ make test-web    # typecheck + production build
 The Go suite is the one that guards the multiplayer promises:
 
 - **The match engine** is a pure state machine run on a fake clock. Tests cover who
-  is first when two answers arrive milliseconds apart, the steal, double and final
-  multipliers (applied once), streaks, sudden death, pausing and rejoining, and a
-  few hundred *randomised whole matches* that check the rules still hold at every
-  step. The tests were themselves checked by planting bugs in a copy of the engine
-  and confirming each one fails a test.
+  is first when two answers arrive milliseconds apart, the top answer winning
+  outright, a held answer being stolen, kept, or left without a reply, double and
+  final multipliers (applied once), streaks, sudden death, pausing and rejoining,
+  and a few hundred *randomised whole matches* that check the rules still hold at
+  every step. The tests were themselves checked by planting 37 bugs in a copy of the
+  engine, one at a time, and confirming each one fails a test.
 - **Rooms** are tested over real WebSockets with two clients that have different
   network delays, proving that the order answers *reach the server* decides who was
-  first, that starting on one phone starts both, and that the raw bytes sent to one
-  phone never contain the other's unrevealed answer or any unearned board slot.
+  first, that starting on one phone starts both, and that the raw bytes sent to a
+  phone never contain the choices before answers open, the other player's choice
+  before it is shown, or where any choice sits on the board before it is turned over.
 - **Voice** is tested against a fake provider: caching, one request shared between
   simultaneous players, the daily budget, and that the key never reaches a log or a
   response.
@@ -313,9 +329,10 @@ the board gates, the revision loop and routing are all genuinely exercised
 without a key and without spending anything.
 
 Two players in two different browsers (Chrome and Firefox) were also driven
-through a whole match against the running stack, as a final check on what unit
-tests cannot see: that the screens agree, that the browser really receives and
-plays the voice, and that reloading mid-round puts a player back.
+through a whole match against the running stack, tapping the choices, as a final
+check on what unit tests cannot see: that the screens agree, that the choices come
+up by themselves when answers open, and that reloading mid-round puts a player
+back with them.
 
 `LIVE_SPEED=4` makes the whole show run four times faster, for tests only.
 
@@ -335,7 +352,6 @@ apps/
   api/              Go service: accounts, rooms, the live match, the host's voice
     internal/live     the match: engine (pure rules), rooms, WebSocket protocol
     internal/voice    ElevenLabs, cache, daily budget
-    internal/matching answer matching
     internal/spin     deterministic spin + share codes
     internal/store/   SQL and migrations
   ai/               Python service: FastAPI + LangGraph question pipeline
@@ -399,6 +415,12 @@ reason they live in one repository: a change to one is reviewed beside the other
   carry a WebSocket, so a Netlify deployment must set `VITE_API_URL` in its build
   environment to the public API and list the site in `CORS_ORIGINS`. That
   configuration is written but has not been run on Netlify.
+- **The tap-to-choose rules have only been played by tests.** Choosing from buttons
+  replaced typing, and the round was reshaped around it (see *Playing*). With two
+  players tapping blind the first to lock and the player with the reply each win half
+  the rounds, and knowing the top answer is what tips it, which is the intent. Whether
+  it *feels* right has not been tried on real people: fifteen seconds may be long for
+  a tap, and how hard each computer level is to beat is a first estimate.
 - **Pass-and-play was removed.** Two people on one phone no longer fits a game where
   each player sees themselves on the left and the other's answer stays hidden.
 - **No payments.** Excluded by instruction.
@@ -406,19 +428,14 @@ reason they live in one repository: a change to one is reviewed beside the other
   what is common in English web text and can miss local specifics — asked where to
   get off a matatu, the fast model put "Market" ahead of "Stage". The review queue
   exists for this, and the `submissions` table records every answer real players
-  type that a board rejected, which is the data for correcting boards later.
-  That correction loop is recorded but not yet automated.
+  lock, which over time shows whether a board's order matches what people actually
+  reach for. That correction loop is recorded but not yet automated.
 - **The judge is strict, and the writer drifts toward bland.** After the panel fix
   the bottleneck moved: on a Kenya batch five of six boards passed the gates and
   were then scored 3/5 for being safe but plain. `MIN_JUDGE_OVERALL` (default 3.5,
   i.e. a 4 or 5 to pass) controls how strict. Questions the judge rejects are not
   kept, so there is no way yet to see whether it is too harsh; storing near-misses
   for an editor to rescue is the obvious next step.
-- **Answer matching will not stretch a shortened phrase to a longer answer.** On
-  a live AI-written board, "talking", "loud chewing" and "chewing with mouth open"
-  all scored, but "eating fast" missed "Eating Too Fast" and "chewing" missed
-  "Chewing Loud". Accepting those risks false hits ("eating" would match two
-  answers), so it has been left alone, but players will notice.
 - **The dense vector encoder is lexical, not neural.** It is a hashed
   character-n-gram projection, which catches rephrasing but not synonymy, and it
   needs no key or model download. `DenseEncoder` in `apps/ai/app/retrieval/embed.py`

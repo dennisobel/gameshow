@@ -17,11 +17,12 @@ type Timings struct {
 	QuestionLead int64 // plus this, for the host to introduce the round
 	QuestionChar int64 // plus this for every character of the question
 	Countdown    int64 // 3, 2, 1, go
-	Reveal       int64 // the drumroll before an answer is judged
-	Correct      int64
-	Wrong        int64
+	Reveal       int64 // the drumroll before an answer is turned over
+	Correct      int64 // the answer on stage takes the round
+	Held         int64 // the first answer is on the board but can be beaten
+	Wrong        int64 // the reply did not beat it
 	Late         int64 // the slower answer, shown after the round was decided
-	StealLocked  int64 // the steal when the other player had already locked
+	StealLocked  int64 // the reply, when the other player had already locked one
 	TimeUp       int64
 	StealTimeUp  int64
 	BoardBase    int64 // the remaining answers flip: base + per hidden tile
@@ -31,10 +32,10 @@ type Timings struct {
 	Scoreboard   int64
 	FinalIntro   int64
 	SuddenIntro  int64
-	StealWindow  int64 // how long the other player has to steal
+	StealWindow  int64 // how long the other player has to reply
 	Freeze       int64 // what the freeze power-up adds
 	RejoinGrace  int64 // how long a dropped player is waited for
-	TypingTTL    int64 // a "typing" signal lasts this long without another
+	ChoosingTTL  int64 // a "choosing" signal lasts this long without another
 }
 
 func DefaultTimings() Timings {
@@ -46,6 +47,7 @@ func DefaultTimings() Timings {
 		Countdown:    3300,
 		Reveal:       2300,
 		Correct:      3000,
+		Held:         2800,
 		Wrong:        2400,
 		Late:         2800,
 		StealLocked:  2300,
@@ -61,7 +63,7 @@ func DefaultTimings() Timings {
 		StealWindow:  10000,
 		Freeze:       3000,
 		RejoinGrace:  30000,
-		TypingTTL:    2500,
+		ChoosingTTL:  2500,
 	}
 }
 
@@ -81,12 +83,12 @@ func (t Timings) Scaled(f float64) Timings {
 	s := func(v int64) int64 { return max(1, int64(float64(v)*f)) }
 	return Timings{
 		Intro: s(t.Intro), Question: s(t.Question), QuestionLead: s(t.QuestionLead), QuestionChar: s(t.QuestionChar), Countdown: s(t.Countdown), Reveal: s(t.Reveal),
-		Correct: s(t.Correct), Wrong: s(t.Wrong), Late: s(t.Late), StealLocked: s(t.StealLocked),
+		Correct: s(t.Correct), Held: s(t.Held), Wrong: s(t.Wrong), Late: s(t.Late), StealLocked: s(t.StealLocked),
 		TimeUp: s(t.TimeUp), StealTimeUp: s(t.StealTimeUp), BoardBase: s(t.BoardBase),
 		BoardPerTile: s(t.BoardPerTile), Outcome: s(t.Outcome), RoundResult: s(t.RoundResult),
 		Scoreboard: s(t.Scoreboard), FinalIntro: s(t.FinalIntro), SuddenIntro: s(t.SuddenIntro),
 		StealWindow: s(t.StealWindow), Freeze: s(t.Freeze), RejoinGrace: s(t.RejoinGrace),
-		TypingTTL: t.TypingTTL,
+		ChoosingTTL: t.ChoosingTTL,
 	}
 }
 

@@ -22,7 +22,7 @@ func TestADropMidRoundPausesTheShowForEveryone(t *testing.T) {
 	if phase(e) != PhaseFaceoff {
 		t.Fatalf("phase moved to %s while paused", phase(e))
 	}
-	if err := e.Lock(1, "keys", away); err != ErrPaused {
+	if err := pick(e, 1, keys, away); err != ErrPaused {
 		t.Fatalf("an answer during the pause: got %v, want ErrPaused", err)
 	}
 
@@ -34,7 +34,7 @@ func TestADropMidRoundPausesTheShowForEveryone(t *testing.T) {
 	if got := e.round.Deadline; got != deadline+10_000 {
 		t.Fatalf("the clock should have been held: deadline moved by %d, want 10000", got-deadline)
 	}
-	mustLock(t, e, 1, "keys", away+100)
+	mustPick(t, e, 1, keys, away+100)
 }
 
 func TestAPlayerWhoStaysIsOfferedAChoiceOnlyAfterTheGracePeriod(t *testing.T) {
@@ -217,6 +217,117 @@ func TestTheComputerIsJudgedByTheSameRules(t *testing.T) {
 	}
 	if !scored {
 		t.Fatalf("an insane computer never scored in 40 matches; it is not playing")
+	}
+}
+
+// The reply to a held answer is where the computer's level shows. The person
+// locks the second answer on the board at once, so only the top one beats it,
+// and a better computer finds it more often.
+func TestABetterComputerStealsMoreOften(t *testing.T) {
+	const games = 200
+	steals := map[string]int{}
+	for _, level := range []string{"easy", "insane"} {
+		for seed := uint64(1); seed <= games; seed++ {
+			e, c := botMatch(t, level, seed)
+			e.Start(c.now)
+			c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
+			mustPick(t, e, 0, phoneSlot, c.now+1)
+			c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+			rec := e.history[0]
+			if rec.Winner < 0 {
+				t.Fatalf("%s seed %d: a held answer always leaves the round with somebody: %+v", level, seed, rec)
+			}
+			if rec.Stolen != (rec.Winner == 1) {
+				t.Fatalf("%s seed %d: the computer can only win this round by stealing it: %+v", level, seed, rec)
+			}
+			if rec.Stolen {
+				steals[level]++
+			}
+		}
+	}
+	easy, insane := steals["easy"], steals["insane"]
+	if easy == 0 || easy > games*6/10 {
+		t.Fatalf("an easy computer stole %d of %d; it should find the top answer sometimes, not usually", easy, games)
+	}
+	if insane < games*7/10 || insane <= easy {
+		t.Fatalf("an insane computer stole %d of %d (easy: %d); it should nearly always find the top answer", insane, games, easy)
+	}
+}
+
+// The computer's reply is planned when its window opens. It must aim at an
+// answer it is allowed to choose: one already locked would be refused, and the
+// computer would sit out a reply it meant to give.
+func TestTheComputerNeverAimsAtAnAnswerAlreadyLocked(t *testing.T) {
+	planned := 0
+	for seed := uint64(1); seed <= 200; seed++ {
+		e, c := botMatch(t, "easy", seed)
+		e.Start(c.now)
+		c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
+		mustPick(t, e, 0, phoneSlot, c.now+1)
+		replyWindow(t, e, c)
+		plan := e.round.bot[1]
+		if plan == nil {
+			continue // it chose not to answer, which is allowed
+		}
+		planned++
+		if tile := e.round.Options[plan.Option]; e.round.taken(tile) {
+			t.Fatalf("seed %d: the computer planned to reply with board slot %d, which is the answer it has to beat", seed, tile+1)
+		}
+	}
+	if planned < 100 {
+		t.Fatalf("the computer planned a reply in only %d of 200 games", planned)
+	}
+}
+
+func TestADropDuringTheReplyHoldsItsClock(t *testing.T) {
+	e, c := faceoff(t)
+	mustPick(t, e, 0, wallet, c.now+500)
+	replyWindow(t, e, c)
+	deadline := e.round.Deadline
+
+	e.SetConnected(1, false, c.now+1000) // the player with the reply loses signal
+	e.Tick(c.now + 9000)
+	if phase(e) != PhaseSteal || !e.round.StealOpen {
+		t.Fatalf("the reply window closed while its player was away: phase=%s open=%v", phase(e), e.round.StealOpen)
+	}
+	e.SetConnected(1, true, c.now+9000)
+	if got := e.round.Deadline; got != deadline+8000 {
+		t.Fatalf("eight seconds away moved the reply's deadline by %d ms, want 8000", got-deadline)
+	}
+	mustPick(t, e, 1, keys, c.now+9100)
+}
+
+func TestTheComputerCanTakeOverAReply(t *testing.T) {
+	stolen := 0
+	for seed := uint64(1); seed <= 40; seed++ {
+		e := New(DefaultTimings(), testDeck(), newRNG(seed), "insane")
+		e.Seat(0, PlayerInfo{Name: "Nairobi"}, true)
+		e.Seat(1, PlayerInfo{Name: "Mombasa"}, true)
+		c := &clock{now: 3_000_000}
+		e.SetConnected(0, true, c.now)
+		e.SetConnected(1, true, c.now)
+		e.Start(c.now)
+		c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
+		mustPick(t, e, 0, wallet, c.now+500)
+		replyWindow(t, e, c)
+
+		// The player with the reply leaves for good, and the other one chooses
+		// to finish against the computer, in the middle of the reply.
+		e.Abandon(1, c.now)
+		if err := e.Decide(0, "bot", c.now); err != nil {
+			t.Fatal(err)
+		}
+		c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+		rec := e.history[0]
+		if rec.Winner < 0 {
+			t.Fatalf("seed %d: the round was left with nobody: %+v", seed, rec)
+		}
+		if rec.Stolen {
+			stolen++
+		}
+	}
+	if stolen == 0 {
+		t.Fatalf("the computer never replied in 40 games; it did not take the seat over")
 	}
 }
 

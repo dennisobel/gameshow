@@ -9,6 +9,11 @@ import type { RoundDef, RoundKind } from './questions'
 import { type HostEvent, type HostVars, type Mood } from './host'
 import type { LiveView, LiveRound, LiveSub, RoomInfo } from './wire'
 
+// A round, as the players meet it. The board's answers are offered as buttons,
+// shuffled and without their points. The first player to lock one sets the bar:
+// the top answer wins the round outright; anything else is held on the board
+// and the other player gets one reply to beat it with a higher answer.
+
 export type PlayerId = 0 | 1
 export type Controller = 'human' | 'bot'
 
@@ -30,11 +35,12 @@ export type Phase =
   | 'question' // host reads the question
   | 'countdown' // 3 · 2 · 1 · GO
   | 'faceoff' // both players race to lock an answer
-  | 'reveal' // the first locked answer is shown
-  | 'correct'
-  | 'wrong' // strike
+  | 'reveal' // a locked answer is on stage, about to be turned over
+  | 'correct' // the answer on stage takes the round
+  | 'held' // the first answer is on the board, but it is not the top one
+  | 'steal' // the other player gets one reply to beat it
+  | 'wrong' // the reply did not beat it
   | 'late' // the slower answer, shown after the round was decided
-  | 'steal' // the other player gets a chance to steal
   | 'timeUp'
   | 'boardReveal' // remaining answers flip
   | 'done'
@@ -49,16 +55,30 @@ export interface Player {
 
 export interface Submission {
   player: PlayerId
-  /** Empty for the other player's answer until the reveal. */
-  text: string
+  /** Which button was pressed. Null for the other player's until it goes on stage. */
+  option: number | null
   /** ms after the answer window opened */
   at: number
-  /** Board index this answer reached, known only once it is revealed. */
-  match: number | null
+  /** The board slot it turned out to be, known only once that slot is face up. */
+  tile: number | null
   steal: boolean
 }
 
-export type TileKind = 'hidden' | 'won' | 'stolen' | 'late' | 'board'
+/** One button. `tile` is its board slot, known only once that slot is face up. */
+export interface Option {
+  text: string
+  tile: number | null
+}
+
+export type TileKind =
+  | 'hidden'
+  | 'held' // the first answer, waiting to see if it is beaten
+  | 'won'
+  | 'stolen' // took the round by beating the held answer
+  | 'beaten' // was held, then beaten
+  | 'short' // the reply that did not beat the held answer
+  | 'late' // chosen after the top answer had already been taken
+  | 'board' // nobody chose it
 export interface Tile {
   kind: TileKind
   by: PlayerId | null
@@ -75,19 +95,27 @@ export interface RoundState {
   deadline: number | null
   duration: number
   frozenAt: number | null
+  /** The buttons, in the order to show them. Empty until answers open. */
+  options: Option[]
   subs: Submission[]
+  /** The answer on stage. */
   current: Submission | null
+  /** The answer on stage is the reply to a held one. */
   isSteal: boolean
+  /** Who has the reply. */
   stealBy: PlayerId | null
   stealOpen: boolean
+  /** The reply won the round. */
+  stolen: boolean
   tiles: Tile[]
+  /** Players whose reply fell short. */
   struck: PlayerId[]
   winner: PlayerId | null
   awarded: number
   streakBonus: boolean
-  /** Local times: when a player's "typing" signal ends, and when it begins. */
-  typingUntil: [number, number]
-  typingFrom: [number, number]
+  /** Local times: when a player's "choosing" signal ends, and when it begins. */
+  choosingUntil: [number, number]
+  choosingFrom: [number, number]
 }
 
 export interface RoundRecord {
@@ -151,8 +179,8 @@ export interface GameState {
   rematch: [boolean, boolean]
   /** Set while this phone is in a room. */
   room: RoomInfo | null
-  /** Local time at which the other player's "typing" signal runs out. */
-  opponentTypingUntil: number
+  /** Local time at which the other player's "choosing" signal runs out. */
+  opponentChoosingUntil: number
 }
 
 export interface Profile {
@@ -165,7 +193,7 @@ export type Input =
   | { type: 'HOST'; event: HostEvent; mood: Mood; vars?: HostVars }
   | { type: 'SET_PLAYER'; name: string; avatar: number }
   | { type: 'SYNC'; view: LiveView; room: RoomInfo; offset: number }
-  | { type: 'OPPONENT_TYPING'; until: number }
+  | { type: 'OPPONENT_CHOOSING'; until: number }
   | { type: 'LEAVE' }
 
 export type Action = Input & { now: number }
@@ -196,7 +224,7 @@ export function initialState(profile: Profile = { name: '', avatar: 0 }): GameSt
     pause: null,
     rematch: [false, false],
     room: null,
-    opponentTypingUntil: 0,
+    opponentChoosingUntil: 0,
   }
 }
 
@@ -205,7 +233,7 @@ export function initialState(profile: Profile = { name: '', avatar: 0 }): GameSt
 const asPlayer = (n: number): PlayerId => (n === 1 ? 1 : 0)
 
 function toSub(s: LiveSub): Submission {
-  return { player: asPlayer(s.player), text: s.text, at: s.at, match: s.match, steal: s.steal }
+  return { player: asPlayer(s.player), option: s.option, at: s.at, tile: s.tile, steal: s.steal }
 }
 
 /**
@@ -214,7 +242,7 @@ function toSub(s: LiveSub): Submission {
  */
 function toRound(r: LiveRound, offset: number): RoundState {
   const local = (t: number | null) => (t === null || t === 0 ? null : t - offset)
-  const typing = (t: number) => (t === 0 ? 0 : t - offset)
+  const signal = (t: number) => (t === 0 ? 0 : t - offset)
   return {
     def: r.def as RoundDef,
     number: r.number,
@@ -225,18 +253,20 @@ function toRound(r: LiveRound, offset: number): RoundState {
     deadline: local(r.deadline),
     duration: r.duration,
     frozenAt: local(r.frozenAt),
+    options: r.options,
     subs: r.subs.map(toSub),
     current: r.current ? toSub(r.current) : null,
     isSteal: r.isSteal,
     stealBy: r.stealBy === null ? null : asPlayer(r.stealBy),
     stealOpen: r.stealOpen,
+    stolen: r.stolen,
     tiles: r.tiles.map((t) => ({ kind: t.kind, by: t.by === null ? null : asPlayer(t.by), points: t.points })),
     struck: r.struck.map(asPlayer),
     winner: r.winner === null ? null : asPlayer(r.winner),
     awarded: r.awarded,
     streakBonus: r.streakBonus,
-    typingUntil: [typing(r.typingUntil[0]), typing(r.typingUntil[1])],
-    typingFrom: [typing(r.typingFrom[0]), typing(r.typingFrom[1])],
+    choosingUntil: [signal(r.choosingUntil[0]), signal(r.choosingUntil[1])],
+    choosingFrom: [signal(r.choosingFrom[0]), signal(r.choosingFrom[1])],
   }
 }
 
@@ -296,8 +326,8 @@ export function reducer(state: GameState, action: Action): GameState {
     case 'SYNC':
       return applyView(state, action.view, action.room, action.offset)
 
-    case 'OPPONENT_TYPING':
-      return { ...state, opponentTypingUntil: action.until }
+    case 'OPPONENT_CHOOSING':
+      return { ...state, opponentChoosingUntil: action.until }
 
     case 'NAV': {
       // The server decides what happens inside a match; this only moves between

@@ -1,6 +1,7 @@
 package live
 
 import (
+	"sort"
 	"testing"
 )
 
@@ -34,6 +35,15 @@ func testDeck() Deck {
 	}
 }
 
+// The board slots of the first test question, by name. Slot 0 is the top answer.
+const (
+	keys = iota
+	phoneSlot
+	wallet
+	umbrella
+	lights
+)
+
 type clock struct{ now int64 }
 
 func (c *clock) tick(e *Engine, ms int64) {
@@ -51,12 +61,12 @@ func (c *clock) until(t *testing.T, e *Engine, what string, done func() bool) {
 		}
 		due := e.NextDue()
 		if due == 0 {
-			t.Fatalf("waiting for %s but the engine has nothing scheduled (screen=%s)", what, e.screen)
+			t.Fatalf("waiting for %s but the engine has nothing scheduled (screen=%s phase=%s)", what, e.screen, phase(e))
 		}
 		c.now = max(c.now, due)
 		e.Tick(c.now)
 	}
-	t.Fatalf("gave up waiting for %s (screen=%s)", what, e.screen)
+	t.Fatalf("gave up waiting for %s (screen=%s phase=%s)", what, e.screen, phase(e))
 }
 
 func newMatch(t *testing.T) (*Engine, *clock) {
@@ -88,11 +98,23 @@ func phase(e *Engine) Phase {
 	return e.round.Phase
 }
 
-func mustLock(t *testing.T, e *Engine, seat int, text string, now int64) {
+// pick presses the button that stands for a board slot. Only a test can aim like
+// this: a player is never told which button is which slot.
+func pick(e *Engine, seat, tile int, now int64) error {
+	return e.Lock(seat, e.round.optionOf(tile), now)
+}
+
+func mustPick(t *testing.T, e *Engine, seat, tile int, now int64) {
 	t.Helper()
-	if err := e.Lock(seat, text, now); err != nil {
-		t.Fatalf("seat %d lock %q: %v", seat, text, err)
+	if err := pick(e, seat, tile, now); err != nil {
+		t.Fatalf("seat %d locking board slot %d: %v", seat, tile+1, err)
 	}
+}
+
+// replyWindow runs the show until the other player is asked for their reply.
+func replyWindow(t *testing.T, e *Engine, c *clock) {
+	t.Helper()
+	c.until(t, e, "the reply window", func() bool { return phase(e) == PhaseSteal && e.round.StealOpen })
 }
 
 // ----------------------------------------------------------------------- tests
@@ -117,120 +139,281 @@ func TestStartNeedsBothPlayers(t *testing.T) {
 	}
 }
 
-// Whoever's answer reaches the server first is first, and a correct first answer
-// wins the round outright.
-func TestTheFirstCorrectAnswerWins(t *testing.T) {
+// --------------------------------------------------------------- the choices
+
+func TestTheChoicesAreTheBoardInAShuffledOrder(t *testing.T) {
+	shuffled := false
+	for seed := uint64(1); seed <= 20; seed++ {
+		e := New(DefaultTimings(), testDeck(), newRNG(seed), "medium")
+		e.Seat(0, PlayerInfo{Name: "A"}, true)
+		e.Seat(1, PlayerInfo{Name: "B"}, true)
+		c := &clock{now: 1_000_000}
+		e.SetConnected(0, true, c.now)
+		e.SetConnected(1, true, c.now)
+		e.Start(c.now)
+		c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
+
+		got := append([]int(nil), e.round.Options...)
+		for i, tile := range got {
+			if tile != i {
+				shuffled = true
+			}
+		}
+		sort.Ints(got)
+		for i, tile := range got {
+			if tile != i {
+				t.Fatalf("seed %d: the choices %v are not exactly the board's slots", seed, e.round.Options)
+			}
+		}
+		if len(got) != len(e.round.Def.Answers) {
+			t.Fatalf("seed %d: %d choices for a board of %d", seed, len(got), len(e.round.Def.Answers))
+		}
+	}
+	if !shuffled {
+		t.Fatalf("twenty rounds all offered the choices in board order; a button's position would give its rank away")
+	}
+}
+
+// "Higher on the board" is decided by slot number, so a deck that arrives out of
+// order must be put right before anything is played on it.
+func TestTheBoardIsPutInRankOrder(t *testing.T) {
+	d := Deck{Rounds: []Round{{QuestionID: "q", Prompt: "p", Kind: KindNormal, Answers: []Answer{
+		{ID: "c", Rank: 3, Text: "Third", Points: 10},
+		{ID: "a", Rank: 1, Text: "First", Points: 40},
+		{ID: "b", Rank: 2, Text: "Second", Points: 20},
+	}}}}
+	e := New(DefaultTimings(), d, newRNG(1), "medium")
+	for i, want := range []string{"First", "Second", "Third"} {
+		if got := e.deck.Rounds[0].Answers[i].Text; got != want {
+			t.Fatalf("slot %d = %q, want %q", i+1, got, want)
+		}
+	}
+}
+
+// ------------------------------------------------------------- who takes it
+
+// The top answer cannot be beaten, so locking it first ends the round there.
+func TestTheTopAnswerWinsTheRoundOutright(t *testing.T) {
 	e, c := faceoff(t)
 
-	// Mombasa (seat 1) locks first. Nairobi locks 30ms later with a different
-	// correct answer: second place, no points.
 	c.now += 4000
-	mustLock(t, e, 1, "keys", c.now)
+	mustPick(t, e, 1, keys, c.now)
 	if got := phase(e); got != PhaseReveal {
 		t.Fatalf("the first lock should end the race: phase = %s", got)
 	}
-	mustLock(t, e, 0, "phone", c.now+30)
+	// Nairobi locks 30ms later: on the board, but second.
+	mustPick(t, e, 0, phoneSlot, c.now+30)
 
-	c.until(t, e, "the round to be judged", func() bool { return phase(e) == PhaseCorrect })
-	if e.round.Winner != 1 {
-		t.Fatalf("winner = seat %d, want seat 1 (the first to lock)", e.round.Winner)
+	sawReply := false
+	c.until(t, e, "the round to be decided", func() bool {
+		sawReply = sawReply || phase(e) == PhaseHeld || phase(e) == PhaseSteal
+		return phase(e) == PhaseCorrect
+	})
+	if sawReply {
+		t.Fatalf("nothing ranks above the top answer; no reply should have been offered")
 	}
-	if got := e.players[1].Score; got != 30 {
-		t.Fatalf("seat 1 score = %d, want 30", got)
+	if e.round.Winner != 1 || e.round.Stolen {
+		t.Fatalf("winner = seat %d stolen=%v, want seat 1 outright", e.round.Winner, e.round.Stolen)
 	}
-	if got := e.players[0].Score; got != 0 {
-		t.Fatalf("seat 0 score = %d, want 0 for the slower answer", got)
+	if e.Scores() != [2]int{0, 30} {
+		t.Fatalf("scores = %v, want [0 30]", e.Scores())
+	}
+	if tile := e.round.Tiles[keys]; tile.Kind != TileWon || tile.By != 1 {
+		t.Fatalf("the top slot = %+v, want won by seat 1", tile)
 	}
 
 	c.until(t, e, "the slower answer to be shown", func() bool { return phase(e) == PhaseLate })
-	if e.round.Tiles[1].Kind != TileLate {
-		t.Fatalf("the slower, correct answer should flip as 'late', got %s", e.round.Tiles[1].Kind)
+	if tile := e.round.Tiles[phoneSlot]; tile.Kind != TileLate || tile.By != 0 {
+		t.Fatalf("the slower answer should be turned over as late, got %+v", tile)
 	}
 	if e.players[0].Score != 0 {
 		t.Fatalf("a late answer must not score")
 	}
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if e.Scores() != [2]int{0, 30} {
+		t.Fatalf("scores after the round = %v, want [0 30]", e.Scores())
+	}
 }
 
-// The mirror image: the same two answers, the other way round in time.
+// The same answers, the other way round in time: whoever reaches the server
+// first is first, whichever seat they hold.
 func TestOrderDecidesNotSeatNumber(t *testing.T) {
 	for _, first := range []int{0, 1} {
 		e, c := faceoff(t)
 		c.now += 2500
-		mustLock(t, e, first, "keys", c.now)
-		mustLock(t, e, other(first), "keys", c.now+5)
-		c.until(t, e, "judging", func() bool { return phase(e) == PhaseCorrect })
-		if e.round.Winner != first {
-			t.Fatalf("first=%d: winner = %d", first, e.round.Winner)
+		mustPick(t, e, first, keys, c.now)
+		// The same answer 5ms later is refused: it is already locked.
+		if err := pick(e, other(first), keys, c.now+5); err != ErrTaken {
+			t.Fatalf("first=%d: the same answer locked second: got %v, want ErrTaken", first, err)
 		}
-		c.until(t, e, "the late answer", func() bool { return phase(e) == PhaseLate })
-		// Same answer typed second: nothing left to flip, and it must not score twice.
+		c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+		if e.history[0].Winner != first {
+			t.Fatalf("first=%d: winner = %d", first, e.history[0].Winner)
+		}
 		if e.players[other(first)].Score != 0 || e.players[first].Score != 30 {
-			t.Fatalf("scores = %v", e.Scores())
+			t.Fatalf("first=%d: scores = %v", first, e.Scores())
 		}
 	}
 }
 
-func TestAWrongFirstAnswerOpensTheStealToTheOtherPlayer(t *testing.T) {
+func TestAnAnswerThatIsNotTheTopOneIsHeldAndCanBeBeaten(t *testing.T) {
 	e, c := faceoff(t)
 	c.now += 3000
-	mustLock(t, e, 0, "banana skin", c.now) // not on the board
+	mustPick(t, e, 0, wallet, c.now) // third on the board
 
-	c.until(t, e, "the strike", func() bool { return phase(e) == PhaseWrong })
-	if len(e.round.Struck) != 1 || e.round.Struck[0] != 0 {
-		t.Fatalf("struck = %v, want [0]", e.round.Struck)
+	c.until(t, e, "the answer to go on the board", func() bool { return phase(e) == PhaseHeld })
+	if tile := e.round.Tiles[wallet]; tile.Kind != TileHeld || tile.By != 0 || tile.Points != 20 {
+		t.Fatalf("the first answer = %+v, want held by seat 0 for 20", tile)
 	}
-	c.until(t, e, "the steal window", func() bool { return phase(e) == PhaseSteal })
-	if !e.round.StealOpen || e.round.StealBy != 1 {
-		t.Fatalf("steal open=%v by=%d, want open for seat 1", e.round.StealOpen, e.round.StealBy)
+	if e.round.Winner != -1 || e.Scores() != [2]int{0, 0} {
+		t.Fatalf("nothing is won yet: winner=%d scores=%v", e.round.Winner, e.Scores())
 	}
 
-	// Only the player with the steal may answer.
-	if err := e.Lock(0, "wallet", c.now+1); err != ErrNotYours {
-		t.Fatalf("the striker answering during the steal: got %v, want ErrNotYours", err)
+	replyWindow(t, e, c)
+	if e.round.StealBy != 1 {
+		t.Fatalf("the reply belongs to seat %d, want seat 1", e.round.StealBy)
 	}
+	if e.round.Deadline != c.now+e.tm.StealWindow || e.round.FrozenAt != 0 {
+		t.Fatalf("the reply needs its own running clock: deadline in %d ms, frozen=%d", e.round.Deadline-c.now, e.round.FrozenAt)
+	}
+	// Only the player with the reply may answer, and not with the answer already up.
+	if err := pick(e, 0, keys, c.now+1); err != ErrNotYours {
+		t.Fatalf("the first player answering again: got %v, want ErrNotYours", err)
+	}
+	if err := pick(e, 1, wallet, c.now+1); err != ErrTaken {
+		t.Fatalf("replying with the held answer itself: got %v, want ErrTaken", err)
+	}
+
 	c.now += 2000
-	mustLock(t, e, 1, "wallet", c.now)
-	c.until(t, e, "the steal to land", func() bool { return phase(e) == PhaseCorrect })
-	if e.round.Winner != 1 || !e.round.IsSteal {
-		t.Fatalf("winner=%d steal=%v, want a steal by seat 1", e.round.Winner, e.round.IsSteal)
+	mustPick(t, e, 1, phoneSlot, c.now) // second on the board: higher than third
+	c.until(t, e, "the reply to land", func() bool { return phase(e) == PhaseCorrect })
+	if e.round.Winner != 1 || !e.round.Stolen {
+		t.Fatalf("winner=%d stolen=%v, want the round stolen by seat 1", e.round.Winner, e.round.Stolen)
 	}
-	if e.players[1].Score != 20 {
-		t.Fatalf("seat 1 score = %d, want 20", e.players[1].Score)
+	if e.Scores() != [2]int{0, 25} {
+		t.Fatalf("scores = %v, want [0 25]: the winner scores their own answer", e.Scores())
 	}
-}
-
-// If the other player's answer was already in when the first one turned out wrong,
-// it is judged straight away as the steal; no second window.
-func TestAnAnswerAlreadyInIsUsedForTheSteal(t *testing.T) {
-	e, c := faceoff(t)
-	c.now += 3000
-	mustLock(t, e, 0, "umbrellaaa stand", c.now) // wrong, and first
-	mustLock(t, e, 1, "wallet", c.now+40)        // arrived during the reveal
-
-	c.until(t, e, "the strike", func() bool { return phase(e) == PhaseWrong })
-	c.until(t, e, "the steal", func() bool { return phase(e) == PhaseSteal })
-	if e.round.StealOpen {
-		t.Fatalf("the steal answer is already in; no window should open")
+	if tile := e.round.Tiles[phoneSlot]; tile.Kind != TileStolen || tile.By != 1 {
+		t.Fatalf("the winning reply = %+v, want stolen by seat 1", tile)
 	}
-	c.until(t, e, "the stolen answer", func() bool { return phase(e) == PhaseCorrect })
-	if e.round.Winner != 1 || e.players[1].Score != 20 {
-		t.Fatalf("winner=%d score=%d", e.round.Winner, e.players[1].Score)
+	if tile := e.round.Tiles[wallet]; tile.Kind != TileBeaten || tile.By != 0 {
+		t.Fatalf("the answer that was held = %+v, want beaten, still seat 0's", tile)
+	}
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if rec := e.history[0]; rec.Winner != 1 || rec.Points != 25 || !rec.Stolen || rec.Answer != "Phone" {
+		t.Fatalf("round record = %+v", rec)
 	}
 }
 
-func TestBothWrongNobodyScores(t *testing.T) {
+func TestAReplyThatRanksLowerLeavesTheRoundWithWhoeverWasFirst(t *testing.T) {
 	e, c := faceoff(t)
-	c.now += 3000
-	mustLock(t, e, 0, "spoon", c.now)
-	c.until(t, e, "the steal window", func() bool { return phase(e) == PhaseSteal && e.round.StealOpen })
-	mustLock(t, e, 1, "fork", c.now+1000)
-	c.until(t, e, "the round to end", func() bool { return e.screen == ScreenRoundResult })
-	rec := e.history[0]
-	if rec.Winner != -1 || rec.Points != 0 {
-		t.Fatalf("round record = %+v, want no winner", rec)
+	mustPick(t, e, 0, phoneSlot, c.now+3000) // second on the board
+	replyWindow(t, e, c)
+	mustPick(t, e, 1, umbrella, c.now+1500) // fourth: not enough
+
+	c.until(t, e, "the reply to fall short", func() bool { return phase(e) == PhaseWrong })
+	if len(e.round.Struck) != 1 || e.round.Struck[0] != 1 {
+		t.Fatalf("struck = %v, want [1]", e.round.Struck)
 	}
-	if e.Scores() != [2]int{0, 0} {
+	if tile := e.round.Tiles[umbrella]; tile.Kind != TileShort || tile.By != 1 {
+		t.Fatalf("the reply = %+v, want short, seat 1's", tile)
+	}
+	if e.round.Winner != -1 {
+		t.Fatalf("the round is not handed over until the reply has been shown")
+	}
+
+	c.until(t, e, "the round to go to the first player", func() bool { return phase(e) == PhaseCorrect })
+	if e.round.Winner != 0 || e.round.Stolen || e.round.IsSteal {
+		t.Fatalf("winner=%d stolen=%v isSteal=%v, want seat 0 keeping it", e.round.Winner, e.round.Stolen, e.round.IsSteal)
+	}
+	if e.round.Current != e.round.Held {
+		t.Fatalf("the answer on stage should be the one that held")
+	}
+	if e.Scores() != [2]int{25, 0} {
+		t.Fatalf("scores = %v, want [25 0]", e.Scores())
+	}
+	if tile := e.round.Tiles[phoneSlot]; tile.Kind != TileWon || tile.By != 0 {
+		t.Fatalf("the held answer = %+v, want won by seat 0", tile)
+	}
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if rec := e.history[0]; rec.Winner != 0 || rec.Points != 25 || rec.Stolen || rec.Answer != "Phone" {
+		t.Fatalf("round record = %+v", rec)
+	}
+}
+
+func TestNoReplyInTimeLeavesTheRoundWithWhoeverWasFirst(t *testing.T) {
+	e, c := faceoff(t)
+	mustPick(t, e, 1, wallet, c.now+2000)
+	replyWindow(t, e, c)
+	deadline := e.round.Deadline
+
+	c.until(t, e, "time up", func() bool { return phase(e) == PhaseTimeUp })
+	if c.now < deadline {
+		t.Fatalf("time was called early: now=%d deadline=%d", c.now, deadline)
+	}
+	if err := pick(e, 0, keys, c.now); err != ErrNotAccepting {
+		t.Fatalf("a reply after time was called: got %v, want ErrNotAccepting", err)
+	}
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if rec := e.history[0]; rec.Winner != 1 || rec.Points != 20 || rec.Stolen {
+		t.Fatalf("round record = %+v, want seat 1 keeping it for 20", rec)
+	}
+	if e.Scores() != [2]int{0, 20} {
 		t.Fatalf("scores = %v", e.Scores())
+	}
+}
+
+// Two presses a few milliseconds apart. The second one in is never first, but it
+// is not thrown away either: it is that player's reply.
+func TestAnAnswerAlreadyInIsUsedAsTheReply(t *testing.T) {
+	cases := []struct {
+		name          string
+		first, second int // board slots
+		winner        int
+		points        int
+		stolen        bool
+	}{
+		{"the second answer ranks higher", wallet, keys, 1, 30, true},
+		{"the second answer ranks lower", phoneSlot, lights, 0, 25, false},
+	}
+	for _, tc := range cases {
+		e, c := faceoff(t)
+		c.now += 3000
+		mustPick(t, e, 0, tc.first, c.now)
+		mustPick(t, e, 1, tc.second, c.now+40) // arrived while the first was being turned over
+
+		c.until(t, e, "the reply", func() bool { return phase(e) == PhaseSteal })
+		if e.round.StealOpen {
+			t.Fatalf("%s: the reply is already in; no window should open", tc.name)
+		}
+		if err := pick(e, 1, umbrella, c.now); err == nil {
+			t.Fatalf("%s: a player gets one answer, not a second go at the reply", tc.name)
+		}
+		c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+		rec := e.history[0]
+		if rec.Winner != tc.winner || rec.Points != tc.points || rec.Stolen != tc.stolen {
+			t.Fatalf("%s: round record = %+v", tc.name, rec)
+		}
+		if got := e.players[tc.winner].Score; got != tc.points || e.players[other(tc.winner)].Score != 0 {
+			t.Fatalf("%s: scores = %v", tc.name, e.Scores())
+		}
+	}
+}
+
+// Pressing the very same button a moment after the other player is not a second
+// answer. It is refused, and that player still gets their reply.
+func TestTheSameAnswerSecondIsRefusedAndTheReplyStaysOpen(t *testing.T) {
+	e, c := faceoff(t)
+	c.now += 3000
+	mustPick(t, e, 0, wallet, c.now)
+	if err := pick(e, 1, wallet, c.now+20); err != ErrTaken {
+		t.Fatalf("the same answer 20ms later: got %v, want ErrTaken", err)
+	}
+	replyWindow(t, e, c)
+	mustPick(t, e, 1, keys, c.now+500)
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if rec := e.history[0]; rec.Winner != 1 || !rec.Stolen {
+		t.Fatalf("round record = %+v, want seat 1 stealing it", rec)
 	}
 }
 
@@ -247,39 +430,58 @@ func TestNobodyAnsweringRunsOutTheClock(t *testing.T) {
 			t.Fatalf("every unclaimed answer should flip, got %s", tile.Kind)
 		}
 	}
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if rec := e.history[0]; rec.Winner != -1 || rec.Points != 0 || e.Scores() != [2]int{0, 0} {
+		t.Fatalf("round record = %+v scores = %v, want nobody scoring", rec, e.Scores())
+	}
 }
 
 func TestAnAnswerAfterTheRaceIsOverIsRefused(t *testing.T) {
 	e, c := faceoff(t)
 	c.now += 2000
-	mustLock(t, e, 0, "keys", c.now)
-	// Wait out the reveal window; a lock now arrives too late to count.
-	c.until(t, e, "judging", func() bool { return phase(e) == PhaseCorrect })
-	if err := e.Lock(1, "phone", c.now); err != ErrNotAccepting {
+	mustPick(t, e, 0, keys, c.now)
+	// Wait out the reveal; a lock now arrives too late to count for anything.
+	c.until(t, e, "the round to be decided", func() bool { return phase(e) == PhaseCorrect })
+	if err := pick(e, 1, phoneSlot, c.now); err != ErrNotAccepting {
 		t.Fatalf("late lock: got %v, want ErrNotAccepting", err)
+	}
+
+	// Nor may the reply be sent before its window opens.
+	e, c = faceoff(t)
+	mustPick(t, e, 0, wallet, c.now+2000)
+	c.until(t, e, "the answer to go on the board", func() bool { return phase(e) == PhaseHeld })
+	if err := pick(e, 1, keys, c.now); err != ErrNotAccepting {
+		t.Fatalf("a reply before the window opened: got %v, want ErrNotAccepting", err)
 	}
 }
 
-func TestOneLockPerPlayerAndNoBlankAnswers(t *testing.T) {
+func TestOneLockPerPlayerAndOnlyRealChoices(t *testing.T) {
 	e, c := faceoff(t)
-	if err := e.Lock(0, "   ", c.now); err != ErrEmptyAnswer {
-		t.Fatalf("blank: got %v", err)
+	for _, bad := range []int{-1, len(e.round.Options), 99} {
+		if err := e.Lock(0, bad, c.now); err != ErrBadChoice {
+			t.Fatalf("button %d: got %v, want ErrBadChoice", bad, err)
+		}
 	}
-	mustLock(t, e, 0, "spoon", c.now)
-	// Seat 0 is now in the reveal; a second lock from seat 0 is refused.
-	if err := e.Lock(0, "fork", c.now+1); err == nil {
-		t.Fatalf("a second lock from the same player must be refused")
+	if phase(e) != PhaseFaceoff || len(e.round.Subs) != 0 {
+		t.Fatalf("a button that does not exist must not move the round")
+	}
+	mustPick(t, e, 0, umbrella, c.now)
+	if err := pick(e, 0, keys, c.now+1); err != ErrAlreadyLocked {
+		t.Fatalf("a second lock from the same player: got %v, want ErrAlreadyLocked", err)
 	}
 }
+
+// ----------------------------------------------------------------- scoring
 
 func TestDoubleAndFinalRoundsMultiplyOnce(t *testing.T) {
 	cases := []struct {
 		round int
-		text  string
+		tile  int
 		want  int
 	}{
-		{1, "apple", 30 * 2}, // double
-		{2, "dog", 30 * 3},   // final
+		{1, 0, 30 * 2}, // double, top answer
+		{2, 0, 30 * 3}, // final, top answer
+		{1, 2, 20 * 2}, // double, an answer that is held and then kept
 	}
 	for _, tc := range cases {
 		e, c := newMatch(t)
@@ -287,13 +489,13 @@ func TestDoubleAndFinalRoundsMultiplyOnce(t *testing.T) {
 		e.roundIndex = tc.round
 		e.beginRound(c.now)
 		c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
-		mustLock(t, e, 0, tc.text, c.now+500)
-		c.until(t, e, "judging", func() bool { return phase(e) == PhaseCorrect })
+		mustPick(t, e, 0, tc.tile, c.now+500)
+		c.until(t, e, "the round to be won", func() bool { return phase(e) == PhaseCorrect })
 		if got := e.players[0].Score; got != tc.want {
-			t.Fatalf("round %d: score = %d, want %d (the multiplier must be applied exactly once)", tc.round+1, got, tc.want)
+			t.Fatalf("round %d slot %d: score = %d, want %d (the multiplier must be applied exactly once)", tc.round+1, tc.tile+1, got, tc.want)
 		}
-		if got := e.round.Tiles[0].Points; got != tc.want {
-			t.Fatalf("round %d: tile points = %d, want %d", tc.round+1, got, tc.want)
+		if got := e.round.Tiles[tc.tile].Points; got != tc.want {
+			t.Fatalf("round %d slot %d: tile points = %d, want %d", tc.round+1, tc.tile+1, got, tc.want)
 		}
 	}
 }
@@ -303,8 +505,8 @@ func TestAThreeAnswerStreakDoublesThePoints(t *testing.T) {
 	e.Start(c.now)
 	e.players[0].Streak = 2 // two in a row already
 	c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
-	mustLock(t, e, 0, "keys", c.now+500)
-	c.until(t, e, "judging", func() bool { return phase(e) == PhaseCorrect })
+	mustPick(t, e, 0, keys, c.now+500)
+	c.until(t, e, "the round to be won", func() bool { return phase(e) == PhaseCorrect })
 	if got := e.players[0].Score; got != 60 {
 		t.Fatalf("third in a row should score 2x: got %d, want 60", got)
 	}
@@ -313,30 +515,45 @@ func TestAThreeAnswerStreakDoublesThePoints(t *testing.T) {
 	}
 }
 
-func TestAWrongAnswerBreaksTheStreak(t *testing.T) {
+func TestLosingTheRoundBreaksTheStreak(t *testing.T) {
 	e, c := faceoff(t)
+	e.players[1].Streak = 2
+	mustPick(t, e, 0, phoneSlot, c.now+500)
+	replyWindow(t, e, c)
+	mustPick(t, e, 1, lights, c.now+500)
+	c.until(t, e, "the reply to fall short", func() bool { return phase(e) == PhaseWrong })
+	if e.players[1].Streak != 0 {
+		t.Fatalf("streak = %d, want 0 after a reply that fell short", e.players[1].Streak)
+	}
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if e.players[0].Streak != 1 || e.players[1].Streak != 0 {
+		t.Fatalf("streaks = %d and %d, want 1 and 0", e.players[0].Streak, e.players[1].Streak)
+	}
+
+	// A held answer that is beaten loses its streak too.
+	e, c = faceoff(t)
 	e.players[0].Streak = 2
-	mustLock(t, e, 0, "spoon", c.now+500)
-	c.until(t, e, "the strike", func() bool { return phase(e) == PhaseWrong })
-	if e.players[0].Streak != 0 {
-		t.Fatalf("streak = %d, want 0 after a strike", e.players[0].Streak)
+	mustPick(t, e, 0, wallet, c.now+500)
+	replyWindow(t, e, c)
+	mustPick(t, e, 1, keys, c.now+500)
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+	if e.players[0].Streak != 0 || e.players[1].Streak != 1 {
+		t.Fatalf("streaks = %d and %d, want 0 and 1", e.players[0].Streak, e.players[1].Streak)
 	}
 }
+
+// ------------------------------------------------------------ whole matches
 
 func TestAWholeMatchRunsToAWinnerWithoutAnyoneTappingNext(t *testing.T) {
 	e, c := newMatch(t)
 	e.Start(c.now)
 
-	answersByRound := []string{"keys", "apple", "dog"}
 	for round := 0; round < 3; round++ {
 		c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
-		mustLock(t, e, 0, answersByRound[round], c.now+300)
-		c.until(t, e, "the next screen", func() bool {
-			return e.screen != ScreenRound || phase(e) == PhaseFaceoff
-		})
+		mustPick(t, e, 0, 0, c.now+300)
 		// Every screen between rounds advances by itself.
 		c.until(t, e, "the next round or the result", func() bool {
-			return e.screen == ScreenResult || (e.screen == ScreenRound && phase(e) == PhaseFaceoff)
+			return e.screen == ScreenResult || (e.screen == ScreenRound && phase(e) == PhaseFaceoff && len(e.round.Subs) == 0)
 		})
 	}
 	if e.screen != ScreenResult {
@@ -346,9 +563,10 @@ func TestAWholeMatchRunsToAWinnerWithoutAnyoneTappingNext(t *testing.T) {
 	if !ok || w != 0 {
 		t.Fatalf("outcome = %d ok=%v, want seat 0 to win", w, ok)
 	}
+	// 30, then 30x2, then 30x3: the third in a row would double, but the final
+	// round's own x3 is the larger and only one applies.
 	if got := e.players[0].Score; got != 30+60+90 {
-		// round 3 is a streak of three, so the bonus applies: max(3, 2) = 3x only.
-		t.Logf("final score %d", got)
+		t.Fatalf("final score = %d, want 180", got)
 	}
 }
 
@@ -368,7 +586,7 @@ func TestATieGoesToSuddenDeath(t *testing.T) {
 	if e.round.Def.Kind != KindSudden {
 		t.Fatalf("kind = %s", e.round.Def.Kind)
 	}
-	mustLock(t, e, 1, "red", c.now+400)
+	mustPick(t, e, 1, 0, c.now+400)
 	c.until(t, e, "the result", func() bool { return e.screen == ScreenResult })
 	w, _ := e.Outcome()
 	if w != 1 {
@@ -395,6 +613,8 @@ func TestSuddenDeathWithNoWinnerTriesTheNextQuestionThenDraws(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------- smaller actions
+
 func TestFreezeAddsTimeOncePerPlayer(t *testing.T) {
 	e, c := faceoff(t)
 	before := e.round.Deadline
@@ -412,22 +632,31 @@ func TestFreezeAddsTimeOncePerPlayer(t *testing.T) {
 	}
 }
 
-func TestTypingOnlyCountsWhileAnswersAreOpen(t *testing.T) {
+func TestChoosingOnlyCountsWhileAnswersAreOpen(t *testing.T) {
 	e, c := newMatch(t)
 	e.Start(c.now)
-	if e.Typing(0, c.now) {
-		t.Fatalf("typing before the round should be ignored")
+	if e.Choosing(0, c.now) {
+		t.Fatalf("choosing before the round should be ignored")
 	}
 	c.until(t, e, "the face-off", func() bool { return phase(e) == PhaseFaceoff })
-	if !e.Typing(0, c.now+10) {
-		t.Fatalf("typing during the face-off should register")
+	if !e.Choosing(0, c.now+10) {
+		t.Fatalf("choosing during the face-off should register")
 	}
-	if got := e.round.TypingUntil[0]; got != c.now+10+e.tm.TypingTTL {
-		t.Fatalf("typing lasts %d ms, want %d", got-(c.now+10), e.tm.TypingTTL)
+	if got := e.round.ChoosingUntil[0]; got != c.now+10+e.tm.ChoosingTTL {
+		t.Fatalf("the signal lasts %d ms, want %d", got-(c.now+10), e.tm.ChoosingTTL)
 	}
-	mustLock(t, e, 0, "keys", c.now+20)
-	if e.round.TypingUntil[0] != 0 {
-		t.Fatalf("locking should clear the typing signal")
+	mustPick(t, e, 0, wallet, c.now+20)
+	if e.round.ChoosingUntil[0] != 0 {
+		t.Fatalf("locking should clear the signal")
+	}
+
+	// In the reply window only the player with the reply is choosing anything.
+	replyWindow(t, e, c)
+	if e.Choosing(0, c.now) {
+		t.Fatalf("the player whose answer is held has nothing to choose")
+	}
+	if !e.Choosing(1, c.now) {
+		t.Fatalf("the player with the reply should be able to signal")
 	}
 }
 
@@ -435,9 +664,9 @@ func TestTypingOnlyCountsWhileAnswersAreOpen(t *testing.T) {
 
 func TestEverySubmissionAndRoundIsRecorded(t *testing.T) {
 	e, c := faceoff(t)
-	mustLock(t, e, 0, "spoon", c.now+500) // wrong
-	c.until(t, e, "the steal", func() bool { return phase(e) == PhaseSteal && e.round.StealOpen })
-	mustLock(t, e, 1, "keys", c.now+500)
+	mustPick(t, e, 0, wallet, c.now+500) // held
+	replyWindow(t, e, c)
+	mustPick(t, e, 1, keys, c.now+500) // beats it
 	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
 
 	var subs, closed, started int
@@ -447,11 +676,11 @@ func TestEverySubmissionAndRoundIsRecorded(t *testing.T) {
 			started++
 		case RecSubmission:
 			subs++
-			if r.Seat == 1 && (!r.Correct || !r.IsSteal || r.AnswerID != "a1") {
-				t.Fatalf("the steal should be recorded as a correct steal on a1: %+v", r)
+			if r.Seat == 1 && (!r.Correct || !r.IsSteal || r.AnswerID != "a1" || r.Raw != "Keys" || r.Normalized != "keys") {
+				t.Fatalf("the reply should be recorded as a scoring steal on a1: %+v", r)
 			}
-			if r.Seat == 0 && (r.Correct || r.AnswerID != "") {
-				t.Fatalf("the wrong answer should be recorded unmatched: %+v", r)
+			if r.Seat == 0 && (r.Correct || r.IsSteal || r.AnswerID != "a3" || r.Raw != "Wallet") {
+				t.Fatalf("the beaten answer should be recorded on a3, not scoring: %+v", r)
 			}
 		case RecRoundClosed:
 			closed++
@@ -465,6 +694,31 @@ func TestEverySubmissionAndRoundIsRecorded(t *testing.T) {
 	}
 	if again := e.DrainRecords(); len(again) != 0 {
 		t.Fatalf("records must be handed over once, got %d more", len(again))
+	}
+}
+
+func TestAHeldAnswerThatStandsIsRecordedAsScoring(t *testing.T) {
+	e, c := faceoff(t)
+	mustPick(t, e, 0, phoneSlot, c.now+500)
+	replyWindow(t, e, c)
+	mustPick(t, e, 1, lights, c.now+500) // falls short
+	c.until(t, e, "the round to close", func() bool { return e.screen == ScreenRoundResult })
+
+	seen := 0
+	for _, r := range e.DrainRecords() {
+		if r.Kind != RecSubmission {
+			continue
+		}
+		seen++
+		if r.Seat == 0 && (!r.Correct || r.IsSteal || r.AnswerID != "a2") {
+			t.Fatalf("the answer that held should be recorded as scoring on a2: %+v", r)
+		}
+		if r.Seat == 1 && (r.Correct || !r.IsSteal || r.AnswerID != "a5") {
+			t.Fatalf("the reply that fell short should be recorded on a5, not scoring: %+v", r)
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("submissions recorded = %d, want 2", seen)
 	}
 }
 

@@ -2,8 +2,7 @@ package live
 
 import (
 	"math/rand/v2"
-
-	"github.com/dennisobel/gameshow/apps/api/internal/matching"
+	"strings"
 )
 
 const (
@@ -319,14 +318,14 @@ func (e *Engine) shift(by int64) {
 		r.FrozenAt = add(r.FrozenAt)
 		r.StartedAt += by
 		r.PhaseStart += by
-		for i := range r.TypingUntil {
-			r.TypingUntil[i] = add(r.TypingUntil[i])
-			r.TypingFrom[i] = add(r.TypingFrom[i])
+		for i := range r.ChoosingUntil {
+			r.ChoosingUntil[i] = add(r.ChoosingUntil[i])
+			r.ChoosingFrom[i] = add(r.ChoosingFrom[i])
 		}
 		for _, p := range r.bot {
 			if p != nil {
 				p.At += by
-				p.TypingFrom += by
+				p.ChoosingFrom += by
 			}
 		}
 	}
@@ -377,6 +376,8 @@ func (e *Engine) beginRound(now int64) {
 		number = e.sudden
 	}
 	e.round = newRound(def, number, now, e.tm)
+	// The same order on both phones, and a new one every round.
+	e.round.Options = e.rng.Perm(len(def.Answers))
 	e.screen = ScreenRound
 	e.nextAt = 0
 
@@ -404,28 +405,9 @@ func (e *Engine) startFaceoff(at int64) {
 	e.say("faceoff", "thinking", nil)
 }
 
-// judgeText finds the board slot a typed answer reaches, or -1.
-func judgeText(r *RoundState, text string) int {
-	res := matching.Match(r.Def.matchable, text)
-	if res.Answer == nil {
-		return -1
-	}
-	for i, a := range r.Def.Answers {
-		if a.Rank == res.Answer.Rank {
-			return i
-		}
-	}
-	return -1
-}
-
-func (e *Engine) newSub(seat int, text string, now int64, steal bool) *Sub {
-	r := e.round
-	return &Sub{Seat: seat, Text: text, At: now - r.StartedAt, Match: judgeText(r, text), Steal: steal}
-}
-
-// Lock is a player committing to an answer. It is where "who was first" is
-// settled: calls arrive one at a time, in the order the server received them.
-func (e *Engine) Lock(seat int, text string, now int64) error {
+// Lock is a player committing to one of the choices. It is where "who was first"
+// is settled: calls arrive one at a time, in the order the server received them.
+func (e *Engine) Lock(seat, option int, now int64) error {
 	r := e.round
 	if e.screen != ScreenRound || r == nil {
 		return ErrNotAccepting
@@ -433,125 +415,169 @@ func (e *Engine) Lock(seat int, text string, now int64) error {
 	if e.paused {
 		return ErrPaused
 	}
-	text = tidy(text)
-	if text == "" {
-		return ErrEmptyAnswer
-	}
 
 	switch {
 	case r.Phase == PhaseFaceoff && r.answerOpen():
-		if r.hasSub(seat) {
-			return ErrAlreadyLocked
+		tile, err := r.pick(option)
+		if err != nil {
+			return err
 		}
-		e.lockFaceoff(seat, text, now)
+		sub := e.newSub(seat, option, tile, now)
+		r.FrozenAt = now // the first answer in stops the clock for everyone
+		r.bot = [2]*botPlan{}
+		e.emit("sfx", "lock")
+		e.emit("haptic", "lock")
+		e.startReveal(sub, false, now)
+
 	case r.Phase == PhaseSteal && r.StealOpen && r.answerOpen():
 		if seat != r.StealBy {
 			return ErrNotYours
 		}
-		e.lockSteal(seat, text, now)
-	case r.Phase == PhaseReveal && !r.IsSteal && len(r.Subs) == 1 && !r.hasSub(seat):
-		// Typed before the freeze reached this phone. It arrived second, so it
-		// is second: shown after the round is decided, or used for the steal.
-		e.lockQueued(seat, text, now)
+		tile, err := r.pick(option)
+		if err != nil {
+			return err
+		}
+		sub := e.newSub(seat, option, tile, now)
+		r.StealOpen = false
+		r.FrozenAt = now
+		r.bot = [2]*botPlan{}
+		e.emit("sfx", "lock")
+		e.emit("haptic", "lock")
+		e.startReveal(sub, true, now)
+
+	case r.Phase == PhaseReveal && !r.IsSteal && r.Queued == nil:
+		// Pressed before the freeze reached this phone. It arrived second, so it
+		// is second: used as the reply if the first answer can be beaten, shown
+		// as too slow if it cannot.
+		if r.hasSub(seat) {
+			return ErrAlreadyLocked
+		}
+		tile, err := r.pick(option)
+		if err != nil {
+			return err
+		}
+		r.Queued = e.newSub(seat, option, tile, now)
+
 	default:
 		return ErrNotAccepting
 	}
 	return nil
 }
 
-func (e *Engine) lockFaceoff(seat int, text string, now int64) {
+func (e *Engine) newSub(seat, option, tile int, now int64) *Sub {
 	r := e.round
-	sub := e.newSub(seat, text, now, false)
+	sub := &Sub{Seat: seat, Option: option, Tile: tile, At: now - r.StartedAt}
 	r.Subs = append(r.Subs, sub)
-	r.TypingUntil[seat] = 0
-	r.FrozenAt = now // the first answer in stops the clock for everyone
-	r.bot = [2]*botPlan{}
-	e.emit("sfx", "lock")
-	e.emit("haptic", "lock")
-	e.startReveal(sub, false, now)
+	r.ChoosingUntil[seat] = 0
+	return sub
 }
 
-func (e *Engine) lockQueued(seat int, text string, now int64) {
-	r := e.round
-	sub := e.newSub(seat, text, now, false)
-	r.Subs = append(r.Subs, sub)
-	r.Queue = append(r.Queue, sub)
-	r.TypingUntil[seat] = 0
-}
-
-func (e *Engine) lockSteal(seat int, text string, now int64) {
-	r := e.round
-	sub := e.newSub(seat, text, now, true)
-	r.Subs = append(r.Subs, sub)
-	r.TypingUntil[seat] = 0
-	r.StealOpen = false
-	r.FrozenAt = now
-	r.bot = [2]*botPlan{}
-	e.emit("sfx", "lock")
-	e.emit("haptic", "lock")
-	e.startReveal(sub, true, now)
-}
-
+// startReveal puts an answer on stage: both players see what was chosen, and
+// neither yet knows where it sits on the board.
 func (e *Engine) startReveal(sub *Sub, steal bool, now int64) {
 	r := e.round
 	r.Current = sub
 	r.IsSteal = steal
+	sub.Steal = steal
 	sub.Revealed = true
 	r.setPhase(PhaseReveal, now, now+e.tm.Reveal)
 	event := "revealFirst"
 	if steal {
 		event = "revealSteal"
 	}
-	e.say(event, "thinking", map[string]any{"name": e.players[sub.Seat].Name, "answer": sub.Text})
+	e.say(event, "thinking", map[string]any{"name": e.players[sub.Seat].Name, "answer": r.text(sub)})
 	e.emit("sfx", "drumroll")
 }
 
+// judge turns the answer on stage over.
 func (e *Engine) judge(at int64) {
 	r := e.round
 	sub := r.Current
-	p := sub.Seat
-	m := sub.Match
 
-	if m >= 0 && m < len(r.Tiles) && r.Tiles[m].Kind == TileHidden {
-		player := &e.players[p]
-		streakMult := 1
-		if player.Streak+1 >= 3 && r.Def.Kind != KindSudden {
-			streakMult = 2
+	if !r.IsSteal {
+		if sub.Tile == 0 {
+			// Nothing ranks above the top answer, so there is nothing to reply with.
+			e.award(sub, TileWon, "topAnswer", at)
+			return
 		}
-		mult := max(r.Def.Multiplier, streakMult)
-		points := r.Def.Answers[m].Points * mult
-		kind := TileWon
-		if r.IsSteal {
-			kind = TileStolen
-		}
-		r.Tiles[m] = Tile{Kind: kind, By: p, Points: points}
-		r.StreakBonus = streakMult > r.Def.Multiplier
-		player.Score += points
-		player.Streak++
-		r.Winner = p
-		r.Awarded = points
-		e.delta = &Delta{Player: p, Points: points, Key: e.deltaKey() + 1}
-		r.setPhase(PhaseCorrect, at, at+e.tm.Correct)
-		event, mood := "correct", "happy"
-		if r.IsSteal {
-			event, mood = "stealSuccess", "excited"
-		}
-		e.say(event, mood, map[string]any{"name": player.Name, "answer": r.Def.Answers[m].Text, "points": points})
-		e.emit("sfx", "correct")
-		e.emit("haptic", "correct")
-		e.emit("audience", "cheer")
-		e.recordSub(sub, true)
+		e.hold(sub, at)
 		return
 	}
 
+	held := r.Held
+	if sub.Tile < held.Tile {
+		r.Tiles[held.Tile].Kind = TileBeaten
+		r.Stolen = true
+		e.award(sub, TileStolen, "stealSuccess", at)
+		return
+	}
+
+	p := sub.Seat
+	r.Tiles[sub.Tile] = Tile{Kind: TileShort, By: p, Points: r.Tiles[sub.Tile].Points}
 	r.Struck = append(r.Struck, p)
 	e.players[p].Streak = 0
 	r.setPhase(PhaseWrong, at, at+e.tm.Wrong)
-	e.say("wrong", "sad", map[string]any{"name": e.players[p].Name, "answer": sub.Text})
+	e.say("notEnough", "sad", map[string]any{
+		"name": e.players[p].Name, "answer": r.text(sub), "rank": numberWord(sub.Tile + 1),
+		"other": e.players[held.Seat].Name, "held": r.text(held),
+	})
 	e.emit("sfx", "buzzer")
 	e.emit("haptic", "wrong")
 	e.emit("audience", "ooh")
 	e.recordSub(sub, false)
+}
+
+// hold puts the first answer on the board. It is not the top answer, so the
+// other player gets one reply to beat it.
+func (e *Engine) hold(sub *Sub, at int64) {
+	r := e.round
+	r.Held = sub
+	r.StealBy = other(sub.Seat)
+	r.Tiles[sub.Tile] = Tile{Kind: TileHeld, By: sub.Seat, Points: r.Tiles[sub.Tile].Points}
+	r.setPhase(PhaseHeld, at, at+e.tm.Held)
+	e.say("held", "surprised", map[string]any{
+		"name": e.players[sub.Seat].Name, "answer": r.text(sub), "rank": numberWord(sub.Tile + 1),
+		"other": e.players[r.StealBy].Name,
+	})
+	e.emit("sfx", "flip")
+}
+
+// award gives the round to the player whose answer is on stage.
+func (e *Engine) award(sub *Sub, kind TileKind, event string, at int64) {
+	r := e.round
+	p := sub.Seat
+	player := &e.players[p]
+	streakMult := 1
+	if player.Streak+1 >= 3 && r.Def.Kind != KindSudden {
+		streakMult = 2
+	}
+	mult := max(r.Def.Multiplier, streakMult)
+	points := r.Def.Answers[sub.Tile].Points * mult
+	r.Tiles[sub.Tile] = Tile{Kind: kind, By: p, Points: points}
+	r.StreakBonus = streakMult > r.Def.Multiplier
+	player.Score += points
+	player.Streak++
+	r.Winner = p
+	r.Awarded = points
+	e.delta = &Delta{Player: p, Points: points, Key: e.deltaKey() + 1}
+	r.setPhase(PhaseCorrect, at, at+e.tm.Correct)
+	mood := "happy"
+	if kind == TileStolen {
+		mood = "excited"
+	}
+	e.say(event, mood, map[string]any{"name": player.Name, "answer": r.text(sub), "points": points})
+	e.emit("sfx", "correct")
+	e.emit("haptic", "correct")
+	e.emit("audience", "cheer")
+	e.recordSub(sub, true)
+}
+
+// keep gives the round to the held answer: the reply did not beat it, or never came.
+func (e *Engine) keep(at int64) {
+	r := e.round
+	r.Current = r.Held
+	r.IsSteal = false
+	e.award(r.Held, TileWon, "holds", at)
 }
 
 func (e *Engine) deltaKey() int {
@@ -563,56 +589,32 @@ func (e *Engine) deltaKey() int {
 
 func (e *Engine) afterCorrect(at int64) {
 	r := e.round
-	if !r.IsSteal {
-		for i, q := range r.Queue {
-			if q.Seat == r.Winner {
-				continue
-			}
-			r.Queue = append(r.Queue[:i], r.Queue[i+1:]...)
-			r.Current = q
-			q.Revealed = true
-			event := "late"
-			switch {
-			case q.Match < 0:
-				event = "lateWrong"
-			case r.Tiles[q.Match].Kind != TileHidden:
-				event = "lateSame"
-			default:
-				r.Tiles[q.Match] = Tile{Kind: TileLate, By: q.Seat, Points: r.Tiles[q.Match].Points}
-				e.emit("sfx", "flip")
-			}
-			answer := q.Text
-			if q.Match >= 0 {
-				answer = r.Def.Answers[q.Match].Text
-			}
-			r.setPhase(PhaseLate, at, at+e.tm.Late)
-			e.say(event, "smug", map[string]any{"name": e.players[q.Seat].Name, "answer": answer})
-			e.recordSub(q, false)
-			return
-		}
-	}
-	e.toBoardReveal(at)
-}
-
-func (e *Engine) afterWrong(at int64) {
-	r := e.round
-	o := other(r.Current.Seat)
-	if r.IsSteal || r.struck(o) {
+	q := r.Queued
+	if q == nil {
 		e.toBoardReveal(at)
 		return
 	}
-	r.StealBy = o
-	locked := false
-	for _, q := range r.Queue {
-		if q.Seat == o {
-			locked = true
-			break
-		}
-	}
-	if locked {
+	// The other player locked a moment after the winner did. Their answer is on
+	// the board too, so it is shown; it arrived second, so it does not score.
+	r.Queued = nil
+	r.Current = q
+	q.Revealed = true
+	r.Tiles[q.Tile] = Tile{Kind: TileLate, By: q.Seat, Points: r.Tiles[q.Tile].Points}
+	r.setPhase(PhaseLate, at, at+e.tm.Late)
+	e.say("late", "smug", map[string]any{"name": e.players[q.Seat].Name, "answer": r.text(q)})
+	e.emit("sfx", "flip")
+	e.recordSub(q, false)
+}
+
+// openSteal gives the other player their reply to the held answer.
+func (e *Engine) openSteal(at int64) {
+	r := e.round
+	vars := map[string]any{"name": e.players[r.StealBy].Name, "answer": r.text(r.Held)}
+	if r.Queued != nil {
+		// Their answer is already in. It is judged as the reply; no second go.
 		r.StealOpen = false
 		r.setPhase(PhaseSteal, at, at+e.tm.StealLocked)
-		e.say("stealChance", "excited", map[string]any{"name": e.players[o].Name})
+		e.say("stealChance", "excited", vars)
 	} else {
 		r.StealOpen = true
 		r.StartedAt = at
@@ -621,7 +623,7 @@ func (e *Engine) afterWrong(at int64) {
 		r.FrozenAt = 0
 		r.setPhase(PhaseSteal, at, 0)
 		e.planBots(true, at)
-		e.say("stealOpen", "excited", map[string]any{"name": e.players[o].Name})
+		e.say("stealOpen", "excited", vars)
 	}
 	e.emit("sfx", "steal")
 	e.emit("audience", "gasp")
@@ -664,14 +666,15 @@ func (e *Engine) finishRound(at int64) {
 	}
 	e.history = append(e.history, RoundRecord{
 		Number: r.Number, Kind: r.Def.Kind, Winner: r.Winner, Points: r.Awarded,
-		Answer: answer, Stolen: r.IsSteal && r.Winner >= 0,
+		Answer: answer, Stolen: r.Stolen,
 	})
+	// Anything not written down yet did not score: a held answer that was beaten.
 	for _, s := range r.Subs {
 		e.recordSub(s, false)
 	}
 	rec := Record{
 		Kind: RecRoundClosed, Round: e.roundOrdinal(), QuestionID: r.Def.QuestionID,
-		Winner: r.Winner, Points: r.Awarded, Stolen: r.IsSteal && r.Winner >= 0,
+		Winner: r.Winner, Points: r.Awarded, Stolen: r.Stolen,
 		Scores: e.Scores(),
 	}
 	e.record(rec)
@@ -686,21 +689,19 @@ func (e *Engine) roundOrdinal() int {
 	return e.roundIndex + 1
 }
 
+// recordSub writes one answer down, once. scored says whether it took the round.
 func (e *Engine) recordSub(s *Sub, scored bool) {
 	if s.Recorded {
 		return
 	}
 	s.Recorded = true
 	r := e.round
-	rec := Record{
+	a := r.Def.Answers[s.Tile]
+	e.record(Record{
 		Kind: RecSubmission, Round: e.roundOrdinal(), QuestionID: r.Def.QuestionID, Seat: s.Seat,
-		Raw: s.Text, Normalized: matching.Normalize(s.Text), Correct: scored, IsSteal: s.Steal,
-		MsElapsed: int(s.At),
-	}
-	if s.Match >= 0 {
-		rec.AnswerID = r.Def.Answers[s.Match].ID
-	}
-	e.record(rec)
+		Raw: a.Text, Normalized: strings.ToLower(a.Text), AnswerID: a.ID,
+		Correct: scored, IsSteal: s.Steal, MsElapsed: int(s.At),
+	})
 }
 
 // afterDone is what the "round results" tap used to do.
@@ -818,10 +819,10 @@ func (e *Engine) finishGame(outcome int, at int64) {
 
 // ------------------------------------------------------------ player actions
 
-// Typing notes that a seat's player is typing, so the other phone can say so.
-// It carries no text. It reports whether anything changed that is worth telling
-// the other player.
-func (e *Engine) Typing(seat int, now int64) bool {
+// Choosing notes that a seat's player is picking an answer, so the other phone
+// can say so. It never says which one. It reports whether anything changed that
+// is worth telling the other player.
+func (e *Engine) Choosing(seat int, now int64) bool {
 	r := e.round
 	if e.screen != ScreenRound || r == nil || e.paused || !r.answerOpen() || r.hasSub(seat) {
 		return false
@@ -829,7 +830,7 @@ func (e *Engine) Typing(seat int, now int64) bool {
 	if r.Phase == PhaseSteal && r.StealBy != seat {
 		return false
 	}
-	r.TypingUntil[seat] = now + e.tm.TypingTTL
+	r.ChoosingUntil[seat] = now + e.tm.ChoosingTTL
 	return true
 }
 
@@ -936,10 +937,9 @@ func (e *Engine) fire(at int64) {
 	// An answer window is open: the computer answers, or the clock runs out.
 	for seat, p := range r.bot {
 		if p != nil && !r.hasSub(seat) && at >= p.At {
-			if r.Phase == PhaseFaceoff {
-				e.lockFaceoff(seat, p.Text, at)
-			} else {
-				e.lockSteal(seat, p.Text, at)
+			if err := e.Lock(seat, p.Option, at); err != nil {
+				// Refused like anybody's would be. Drop the plan so it is not retried.
+				r.bot[seat] = nil
 			}
 			return
 		}
@@ -960,7 +960,7 @@ func (e *Engine) expire(at int64) {
 		e.emit("audience", "ooh")
 		return
 	}
-	// A steal that was never locked does not count.
+	// The reply never came. The held answer stands.
 	r.StealOpen = false
 	r.setPhase(PhaseTimeUp, at, at+e.tm.StealTimeUp)
 	e.say("stealTimeUp", "sad", map[string]any{"name": e.players[r.StealBy].Name})
@@ -978,18 +978,26 @@ func (e *Engine) advance(at int64) {
 		e.judge(at)
 	case PhaseCorrect:
 		e.afterCorrect(at)
-	case PhaseWrong:
-		e.afterWrong(at)
+	case PhaseHeld:
+		e.openSteal(at)
 	case PhaseSteal:
-		for i, q := range r.Queue {
-			if q.Seat == r.StealBy {
-				r.Queue = append(r.Queue[:i], r.Queue[i+1:]...)
-				e.startReveal(q, true, at)
-				return
-			}
+		// Only scheduled when the reply was already in.
+		q := r.Queued
+		if q == nil {
+			e.keep(at)
+			return
+		}
+		r.Queued = nil
+		e.startReveal(q, true, at)
+	case PhaseWrong:
+		e.keep(at)
+	case PhaseTimeUp:
+		if r.Held != nil {
+			e.keep(at)
+			return
 		}
 		e.toBoardReveal(at)
-	case PhaseLate, PhaseTimeUp:
+	case PhaseLate:
 		e.toBoardReveal(at)
 	case PhaseBoardReveal:
 		e.finishRound(at)

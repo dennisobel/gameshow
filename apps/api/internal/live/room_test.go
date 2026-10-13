@@ -119,12 +119,12 @@ type phone struct {
 	ws    *websocket.Conn
 	delay time.Duration // how long this phone's messages take to reach the server
 
-	mu     sync.Mutex
-	frames []string
-	last   stateMsg
-	errs   []errorMsg
-	typing []int64
-	closed bool
+	mu       sync.Mutex
+	frames   []string
+	last     stateMsg
+	errs     []errorMsg
+	choosing []int64
+	closed   bool
 }
 
 func (e *env) dial(name, code, token string, delay time.Duration) *phone {
@@ -169,10 +169,10 @@ func (p *phone) read() {
 			if json.Unmarshal(data, &m) == nil {
 				p.errs = append(p.errs, m)
 			}
-		case "typing":
-			var m typingMsg
+		case "choosing":
+			var m choosingMsg
 			if json.Unmarshal(data, &m) == nil {
-				p.typing = append(p.typing, m.Until)
+				p.choosing = append(p.choosing, m.Until)
 			}
 		}
 		p.mu.Unlock()
@@ -196,6 +196,22 @@ func (p *phone) send(m clientMsg) {
 	go p.raw(m, p.delay)
 }
 
+// choose presses the button with this label, the way a player does: by reading
+// the choices this phone was sent. A phone has no other way to aim.
+func (p *phone) choose(label string) {
+	p.t.Helper()
+	s := p.state()
+	if s.View.Round != nil {
+		for i, o := range s.View.Round.Options {
+			if o.Text == label {
+				p.send(clientMsg{T: "lock", Option: &i})
+				return
+			}
+		}
+	}
+	p.t.Fatalf("%s: no choice labelled %q on screen (phase=%v)", p.name, label, phaseOf(s))
+}
+
 func (p *phone) state() stateMsg {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -212,6 +228,31 @@ func (p *phone) frameCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.frames)
+}
+
+func (p *phone) errorCodes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]string, len(p.errs))
+	for i, e := range p.errs {
+		out[i] = e.Code
+	}
+	return out
+}
+
+// waitForError waits until this phone has been sent an error with this code.
+func (p *phone) waitForError(code string) {
+	p.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, c := range p.errorCodes() {
+			if c == code {
+				return
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	p.t.Fatalf("%s: never told %q; errors so far: %v", p.name, code, p.errorCodes())
 }
 
 func (p *phone) waitFor(what string, ok func(stateMsg) bool) stateMsg {
@@ -245,6 +286,38 @@ func inPhase(p Phase) func(stateMsg) bool {
 	return func(s stateMsg) bool { return phaseOf(s) == p }
 }
 
+// labelOf is the text on the button a locked answer points at, or "" if this
+// phone has not been told which button it was.
+func labelOf(s stateMsg, sub *SubView) string {
+	if sub == nil || sub.Option == nil || s.View.Round == nil || *sub.Option >= len(s.View.Round.Options) {
+		return ""
+	}
+	return s.View.Round.Options[*sub.Option].Text
+}
+
+// frame is one state message as it crossed the wire: the exact text, which is
+// what a player with DevTools open could read, and what it decodes to.
+type frame struct {
+	raw string
+	s   stateMsg
+}
+
+func stateFrames(t *testing.T, frames []string) []frame {
+	t.Helper()
+	var out []frame
+	for _, f := range frames {
+		if !strings.HasPrefix(f, `{"t":"state"`) {
+			continue
+		}
+		var s stateMsg
+		if err := json.Unmarshal([]byte(f), &s); err != nil {
+			t.Fatalf("a state frame did not decode: %v", err)
+		}
+		out = append(out, frame{raw: f, s: s})
+	}
+	return out
+}
+
 // twoPhones seats two players in a fresh room and connects both.
 func (e *env) twoPhones(deck Deck, delayA, delayB time.Duration) (*Room, *phone, *phone) {
 	e.t.Helper()
@@ -258,6 +331,13 @@ func (e *env) twoPhones(deck Deck, delayA, delayB time.Duration) (*Room, *phone,
 	a.waitFor("both seated and connected", func(s stateMsg) bool { return s.View.Connected[0] && s.View.Connected[1] })
 	b.waitFor("both seated and connected", func(s stateMsg) bool { return s.View.Connected[0] && s.View.Connected[1] })
 	return room, a, b
+}
+
+// toFaceoff presses start on the first phone and waits for answers to open on both.
+func toFaceoff(a, b *phone) {
+	a.send(clientMsg{T: "start"})
+	a.waitFor("the face-off", inPhase(PhaseFaceoff))
+	b.waitFor("the face-off", inPhase(PhaseFaceoff))
 }
 
 // ------------------------------------------------------------------- tests
@@ -307,13 +387,11 @@ func TestEachPhoneIsToldWhoItIsPlayingAgainst(t *testing.T) {
 func TestTheServerDecidesWhoWasFirstNotThePhone(t *testing.T) {
 	e := newEnv(t)
 	_, a, b := e.twoPhones(testDeck(), 400*time.Millisecond, 10*time.Millisecond)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	b.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
 
-	a.send(clientMsg{T: "lock", Text: "keys"}) // pressed first, arrives at +400ms
+	a.choose("Keys") // pressed first, arrives at +400ms
 	time.Sleep(150 * time.Millisecond)
-	b.send(clientMsg{T: "lock", Text: "keys"}) // pressed 150ms later, arrives at +160ms
+	b.choose("Keys") // pressed 150ms later, arrives at +160ms
 
 	sa := a.waitFor("the verdict", inPhase(PhaseCorrect))
 	sb := b.waitFor("the verdict", inPhase(PhaseCorrect))
@@ -328,18 +406,18 @@ func TestTheServerDecidesWhoWasFirstNotThePhone(t *testing.T) {
 		t.Fatalf("Mombasa should have 30 points on both screens: %v / %v", sb.View.Players[0].Score, sa.View.Players[1].Score)
 	}
 	if sa.View.Players[0].Score != 0 {
-		t.Fatalf("Nairobi answered the same slot second; they must not score")
+		t.Fatalf("Nairobi pressed the same answer second; they must not score")
 	}
+	// Nairobi is told why their press did nothing.
+	a.waitForError("taken")
 }
 
 func TestBothScreensFreezeAndRevealTogether(t *testing.T) {
 	e := newEnv(t)
 	_, a, b := e.twoPhones(testDeck(), 0, 0)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	b.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
 
-	a.send(clientMsg{T: "lock", Text: "phone"})
+	a.choose("Phone")
 	sa := a.waitFor("the reveal", inPhase(PhaseReveal))
 	sb := b.waitFor("the reveal", inPhase(PhaseReveal))
 
@@ -349,24 +427,22 @@ func TestBothScreensFreezeAndRevealTogether(t *testing.T) {
 	if *sa.View.Round.FrozenAt != *sb.View.Round.FrozenAt {
 		t.Fatalf("the two screens froze at different moments: %d vs %d", *sa.View.Round.FrozenAt, *sb.View.Round.FrozenAt)
 	}
-	if sb.View.Round.Current == nil || sb.View.Round.Current.Text != "phone" || sb.View.Round.Current.Player != 1 {
-		t.Fatalf("Mombasa should be shown Nairobi's answer: %+v", sb.View.Round.Current)
+	if cur := sb.View.Round.Current; labelOf(sb, cur) != "Phone" || cur.Player != 1 {
+		t.Fatalf("Mombasa should be shown Nairobi's answer: %+v", cur)
 	}
 }
 
-func TestTypingIsSharedButTheWordsAreNot(t *testing.T) {
+func TestChoosingIsSharedButTheChoiceIsNot(t *testing.T) {
 	e := newEnv(t)
 	_, a, b := e.twoPhones(testDeck(), 0, 0)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	b.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
 
 	mark := b.frameCount()
-	a.send(clientMsg{T: "typing"})
+	a.send(clientMsg{T: "choosing"})
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		b.mu.Lock()
-		n := len(b.typing)
+		n := len(b.choosing)
 		b.mu.Unlock()
 		if n > 0 {
 			break
@@ -374,75 +450,201 @@ func TestTypingIsSharedButTheWordsAreNot(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	b.mu.Lock()
-	got := len(b.typing)
+	got := len(b.choosing)
 	b.mu.Unlock()
 	if got == 0 {
-		t.Fatalf("Mombasa was never told Nairobi is typing")
+		t.Fatalf("Mombasa was never told Nairobi is choosing")
 	}
+	// The signal says "busy" and when it lapses. Nothing about which button.
 	for _, f := range b.framesSince(mark) {
-		if strings.Contains(f, "keys") {
-			t.Fatalf("a typing signal carried text: %s", f)
+		if !strings.Contains(f, `"t":"choosing"`) {
+			continue
+		}
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(f), &fields); err != nil {
+			t.Fatalf("choosing frame did not decode: %v", err)
+		}
+		if len(fields) != 2 || fields["until"] == nil {
+			t.Fatalf("a choosing signal carried more than its expiry: %s", f)
 		}
 	}
 }
 
-// What one phone is sent must never contain what the other typed, until it is
-// shown to both; nor any board slot that has not been earned.
+// What a phone is sent must never let it work out what the other player chose
+// before that is shown, nor where any choice sits on the board before it is
+// turned over. Read from the frames themselves, as someone with DevTools would.
 func TestNothingSecretCrossesTheWire(t *testing.T) {
 	e := newEnv(t)
 	_, a, b := e.twoPhones(testDeck(), 0, 0)
 	markA, markB := a.frameCount(), b.frameCount()
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	b.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
+	words := []string{"Keys", "Phone", "Wallet", "Umbrella", "Lights"}
 
-	// Everything sent so far: no answer on the board may appear anywhere.
-	for _, f := range append(a.framesSince(markA), b.framesSince(markB)...) {
-		for _, secret := range []string{"Keys", "Phone", "Wallet", "Umbrella", "Lights"} {
-			if strings.Contains(f, secret) {
-				t.Fatalf("%q reached a phone before it was earned: %.200s", secret, f)
+	// Up to the moment answers opened, no answer may appear anywhere.
+	for _, p := range []*phone{a, b} {
+		mark := markA
+		if p == b {
+			mark = markB
+		}
+		opened := false
+		for _, fr := range stateFrames(t, p.framesSince(mark)) {
+			s := fr.s
+			if phaseOf(s) == PhaseFaceoff {
+				opened = true
+				if len(s.View.Round.Options) != len(words) {
+					t.Fatalf("%s: answers opened with %d choices", p.name, len(s.View.Round.Options))
+				}
+				for _, o := range s.View.Round.Options {
+					if o.Tile != nil {
+						t.Fatalf("%s was told where %q sits while every answer was face down", p.name, o.Text)
+					}
+				}
+				continue
 			}
+			if opened {
+				continue
+			}
+			for _, w := range words {
+				if strings.Contains(fr.raw, w) {
+					t.Fatalf("%q reached %s before answers opened (phase %q)", w, p.name, phaseOf(s))
+				}
+			}
+		}
+		if !opened {
+			t.Fatalf("%s never saw the face-off", p.name)
 		}
 	}
 
-	// Nairobi locks first; Mombasa's lock lands during the reveal and is queued.
+	// Nairobi locks the top answer; Mombasa's lock lands while it is being
+	// turned over and is queued behind it.
 	markA = a.frameCount()
-	a.send(clientMsg{T: "lock", Text: "keys"})
+	a.choose("Keys")
 	a.waitFor("the reveal", inPhase(PhaseReveal))
-	b.send(clientMsg{T: "lock", Text: "mombasa-secret-answer"})
+	b.choose("Wallet")
 	b.waitFor("Mombasa's answer to be accepted", func(s stateMsg) bool {
 		return s.View.Round != nil && len(s.View.Round.Subs) == 2
 	})
-	a.waitFor("Nairobi to see two locks", func(s stateMsg) bool {
-		return s.View.Round != nil && len(s.View.Round.Subs) == 2
-	})
-	for _, f := range a.framesSince(markA) {
-		if strings.Contains(f, "mombasa-secret-answer") {
-			t.Fatalf("Nairobi was sent Mombasa's answer before it was revealed: %.300s", f)
+	a.waitFor("the late answer", inPhase(PhaseLate))
+
+	sawTwoLocks := false
+	for _, fr := range stateFrames(t, a.framesSince(markA)) {
+		s := fr.s
+		ph := phaseOf(s)
+		if ph != PhaseReveal && ph != PhaseCorrect {
+			continue
 		}
-	}
-	// The unclaimed answers are still secret too.
-	for _, f := range append(a.framesSince(markA), b.framesSince(markB)...) {
-		for _, secret := range []string{"Wallet", "Umbrella", "Lights", "Phone"} {
-			if strings.Contains(f, secret) {
-				t.Fatalf("%q reached a phone while only 'Keys' was earned", secret)
+		for _, sub := range s.View.Round.Subs {
+			if sub.Player != 1 {
+				continue
+			}
+			sawTwoLocks = true
+			if sub.Option != nil || sub.Tile != nil {
+				t.Fatalf("Nairobi was sent Mombasa's choice before it was shown (phase %s): %+v", ph, sub)
+			}
+		}
+		// Only what has been turned over is placed: nothing during the reveal,
+		// just Keys once it has won.
+		for _, o := range s.View.Round.Options {
+			if o.Tile != nil && (ph == PhaseReveal || o.Text != "Keys") {
+				t.Fatalf("Nairobi was told where %q sits during %s", o.Text, ph)
 			}
 		}
 	}
+	if !sawTwoLocks {
+		t.Fatalf("Nairobi never saw that Mombasa had locked in")
+	}
 
 	// Once the late answer is shown, both are entitled to it.
-	a.waitFor("the late answer", inPhase(PhaseLate))
-	if s := a.state(); s.View.Round.Current == nil || s.View.Round.Current.Text != "mombasa-secret-answer" {
-		t.Fatalf("after the reveal Nairobi should see Mombasa's answer: %+v", s.View.Round.Current)
+	s := a.state()
+	if cur := s.View.Round.Current; labelOf(s, cur) != "Wallet" || cur.Player != 1 {
+		t.Fatalf("after the reveal Nairobi should see Mombasa's answer: %+v", cur)
+	}
+}
+
+// The whole of the new rule over real sockets: an answer that is not the top one
+// is held, the other phone is asked for a reply, and a higher answer takes it.
+func TestAHeldAnswerCanBeStolenFromTheOtherPhone(t *testing.T) {
+	e := newEnv(t)
+	_, a, b := e.twoPhones(testDeck(), 0, 0)
+	toFaceoff(a, b)
+
+	a.choose("Wallet") // third on the board
+	sa := a.waitFor("the reply window", func(s stateMsg) bool { return phaseOf(s) == PhaseSteal && s.View.Round.StealOpen })
+	sb := b.waitFor("the reply window", func(s stateMsg) bool { return phaseOf(s) == PhaseSteal && s.View.Round.StealOpen })
+	if by := sa.View.Round.StealBy; by == nil || *by != 1 {
+		t.Fatalf("on Nairobi's phone the reply should be Mombasa's, got %s", showSeat(by))
+	}
+	if by := sb.View.Round.StealBy; by == nil || *by != 0 {
+		t.Fatalf("on Mombasa's phone the reply should be their own, got %s", showSeat(by))
+	}
+	if sa.View.Players[0].Score != 0 {
+		t.Fatalf("a held answer has not scored yet")
+	}
+	held := 0
+	for _, o := range sb.View.Round.Options {
+		if o.Tile != nil {
+			held++
+			if o.Text != "Wallet" || *o.Tile != wallet {
+				t.Fatalf("Mombasa was told where %q sits; only the held answer is face up", o.Text)
+			}
+		}
+	}
+	if held != 1 {
+		t.Fatalf("Mombasa should see exactly one choice placed, the held one; got %d", held)
+	}
+
+	// The player whose answer is held cannot answer again.
+	a.choose("Keys")
+	a.waitForError("refused")
+	if s := a.state(); phaseOf(s) != PhaseSteal {
+		t.Fatalf("the first player's second press moved the round to %s", phaseOf(s))
+	}
+
+	b.choose("Phone") // second on the board: beats third
+	sa = a.waitFor("the verdict", inPhase(PhaseCorrect))
+	sb = b.waitFor("the verdict", inPhase(PhaseCorrect))
+	if w := sb.View.Round.Winner; w == nil || *w != 0 || !sb.View.Round.Stolen {
+		t.Fatalf("Mombasa should have stolen the round: winner=%s stolen=%v", showSeat(w), sb.View.Round.Stolen)
+	}
+	if sb.View.Players[0].Score != 25 || sa.View.Players[1].Score != 25 || sa.View.Players[0].Score != 0 {
+		t.Fatalf("Mombasa should have 25 and Nairobi 0 on both screens: %+v / %+v", sa.View.Players, sb.View.Players)
+	}
+	if k := sa.View.Round.Tiles[wallet].Kind; k != TileBeaten {
+		t.Fatalf("the held answer should be shown as beaten, got %s", k)
+	}
+	if k := sa.View.Round.Tiles[phoneSlot].Kind; k != TileStolen {
+		t.Fatalf("the reply should be shown as the steal, got %s", k)
+	}
+}
+
+func TestALockThatNamesNoChoiceIsRefused(t *testing.T) {
+	e := newEnv(t)
+	_, a, b := e.twoPhones(testDeck(), 0, 0)
+	toFaceoff(a, b)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// No button at all, a button that does not exist, and what a phone still
+	// running the typed-answer build would send.
+	for _, msg := range []string{`{"t":"lock"}`, `{"t":"lock","option":17}`, `{"t":"lock","text":"keys"}`} {
+		_ = a.ws.Write(ctx, websocket.MessageText, []byte(msg))
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && len(a.errorCodes()) < 3 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := a.errorCodes(); len(got) != 3 {
+		t.Fatalf("three bad locks should each be refused, got %v", got)
+	}
+	if s := b.state(); phaseOf(s) != PhaseFaceoff || len(s.View.Round.Subs) != 0 {
+		t.Fatalf("a lock with no choice moved the round: phase=%s subs=%d", phaseOf(s), len(s.View.Round.Subs))
 	}
 }
 
 func TestADroppedPlayerCanComeBackToTheSameMoment(t *testing.T) {
 	e := newEnv(t)
 	room, a, b := e.twoPhones(testDeck(), 0, 0)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	b.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
 
 	before := b.state().View.Round.Deadline
 	_ = a.ws.CloseNow() // Nairobi's phone loses signal
@@ -452,7 +654,7 @@ func TestADroppedPlayerCanComeBackToTheSameMoment(t *testing.T) {
 		t.Fatalf("Mombasa should be told Nairobi (player 1) dropped: %+v", sb.View.Pause)
 	}
 	// Mombasa cannot answer into a paused game.
-	b.send(clientMsg{T: "lock", Text: "keys"})
+	b.choose("Keys")
 	time.Sleep(60 * time.Millisecond)
 	if p := phaseOf(b.state()); p != PhaseFaceoff {
 		t.Fatalf("an answer during the pause should not move the round, phase = %s", p)
@@ -467,7 +669,7 @@ func TestADroppedPlayerCanComeBackToTheSameMoment(t *testing.T) {
 	}
 
 	// And they can play on.
-	a2.send(clientMsg{T: "lock", Text: "keys"})
+	a2.choose("Keys")
 	a2.waitFor("a verdict", inPhase(PhaseCorrect))
 }
 
@@ -535,9 +737,8 @@ func TestRematchNeedsBothAndDealsAFreshGame(t *testing.T) {
 	oneRound.Rounds[0].Kind = KindNormal
 	_, a, b := e.twoPhones(oneRound, 0, 0)
 
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	a.send(clientMsg{T: "lock", Text: "keys"})
+	toFaceoff(a, b)
+	a.choose("Keys")
 	a.waitFor("the result", func(s stateMsg) bool { return s.View.Screen == ScreenResult })
 	b.waitFor("the result", func(s stateMsg) bool { return s.View.Screen == ScreenResult })
 
@@ -559,9 +760,9 @@ func TestEveryRoundAndAnswerIsWrittenDown(t *testing.T) {
 	oneRound := testDeck()
 	oneRound.Rounds = oneRound.Rounds[:1]
 	_, a, b := e.twoPhones(oneRound, 0, 0)
-	b.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	a.send(clientMsg{T: "lock", Text: "wallet"})
+	toFaceoff(b, a)
+	// Third on the board, so it is held; Mombasa never replies and it stands.
+	a.choose("Wallet")
 	a.waitFor("the result", func(s stateMsg) bool { return s.View.Screen == ScreenResult })
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -583,10 +784,10 @@ func TestEveryRoundAndAnswerIsWrittenDown(t *testing.T) {
 	if info.Mode != "live" || info.Users != [2]string{"host-user", "guest-user"} || info.Players[1].Name != "Mombasa" {
 		t.Fatalf("match info = %+v", info)
 	}
-	if len(e.pers.subs) != 1 || !e.pers.subs[0].Correct || e.pers.subs[0].AnswerID != "a3" {
+	if len(e.pers.subs) != 1 || !e.pers.subs[0].Correct || e.pers.subs[0].AnswerID != "a3" || e.pers.subs[0].Raw != "Wallet" {
 		t.Fatalf("submissions = %+v", e.pers.subs)
 	}
-	if len(e.pers.rounds) != 1 || e.pers.rounds[0].Winner != 0 || e.pers.rounds[0].Points != 20 {
+	if len(e.pers.rounds) != 1 || e.pers.rounds[0].Winner != 0 || e.pers.rounds[0].Points != 20 || e.pers.rounds[0].Stolen {
 		t.Fatalf("rounds = %+v", e.pers.rounds)
 	}
 	if len(e.pers.finished) != 1 || e.pers.finished[0].Winner != 0 || e.pers.finished[0].Scores != [2]int{20, 0} {
@@ -597,9 +798,7 @@ func TestEveryRoundAndAnswerIsWrittenDown(t *testing.T) {
 func TestAMatchCutOffMidwayIsRecordedAsAbandoned(t *testing.T) {
 	e := newEnv(t)
 	room, a, b := e.twoPhones(testDeck(), 0, 0)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	b.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
 	room.Close("test: cut off")
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -623,10 +822,9 @@ func TestAFinishedMatchIsNeverMarkedAbandoned(t *testing.T) {
 	e := newEnv(t)
 	oneRound := testDeck()
 	oneRound.Rounds = oneRound.Rounds[:1]
-	room, a, _ := e.twoPhones(oneRound, 0, 0)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
-	a.send(clientMsg{T: "lock", Text: "keys"})
+	room, a, b := e.twoPhones(oneRound, 0, 0)
+	toFaceoff(a, b)
+	a.choose("Keys")
 	a.waitFor("the result", func(s stateMsg) bool { return s.View.Screen == ScreenResult })
 	time.Sleep(200 * time.Millisecond)
 	room.Close("test: after the result")
@@ -642,8 +840,7 @@ func TestAFinishedMatchIsNeverMarkedAbandoned(t *testing.T) {
 func TestAMessageThatIsNotJSONIsIgnoredNotFatal(t *testing.T) {
 	e := newEnv(t)
 	_, a, b := e.twoPhones(testDeck(), 0, 0)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -661,15 +858,14 @@ func TestAMessageThatIsNotJSONIsIgnoredNotFatal(t *testing.T) {
 	if closed {
 		t.Fatalf("a malformed message should not disconnect the sender")
 	}
-	a.send(clientMsg{T: "lock", Text: "keys"})
+	a.choose("Keys")
 	a.waitFor("a verdict", inPhase(PhaseCorrect))
 }
 
 func TestAnOversizedMessageDropsOnlyItsSender(t *testing.T) {
 	e := newEnv(t)
 	room, a, b := e.twoPhones(testDeck(), 0, 0)
-	a.send(clientMsg{T: "start"})
-	a.waitFor("the face-off", inPhase(PhaseFaceoff))
+	toFaceoff(a, b)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

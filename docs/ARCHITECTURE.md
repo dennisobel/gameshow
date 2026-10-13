@@ -208,11 +208,11 @@ quality signal no amount of prompting the writer could produce, and it is
 measured rather than judged.
 
 **3. The panel writes the alias list for free.** Every raw response that clustered
-into "Phone" becomes an accepted alias for that answer during play. These are not
-synonyms invented by a model — they are the actual spread of phrasings that
-appeared when something very like our player base was asked the question. This
-makes answer matching dramatically more forgiving, which is the single biggest
-source of player frustration in this genre.
+into "Phone" is kept as an alias of that answer. These are not synonyms invented by
+a model — they are the actual spread of phrasings that appeared when something
+very like our player base was asked the question. They were first gathered to make
+typed answers forgiving. Play no longer types (Section 7A), so today they serve the
+editor reviewing a board, who can see what the panel really said behind each label.
 
 **4. The judge is not the writer.** Different model, different prompt, and it
 never sees which model wrote the candidate. Ch. 3 documents self-bias — a model
@@ -353,42 +353,50 @@ Notes on the parts that carry weight:
 - **`questions.status`** — `draft` → `review` → `approved` → `retired`. Only
   `approved` is ever served. Retirement is how a question leaves play without
   destroying the history of matches that used it.
-- **`answers.aliases`** — the accepted phrasings from the panel, plus anything
-  learned from real play.
+- **`answers.aliases`** — the phrasings the panel used for this answer. Shown to
+  editors; not used in play.
 - **`games.seed` + `games.question_ids`** — a spin stores both the seed and the
   resolved question list. The share code is therefore reproducible *and* immune to
   later bank changes: your friend plays exactly the game you played, even if a
   question is retired tomorrow.
-- **`submissions`** — every answer a player types, matched or not, with the time
-  taken. This is the flywheel (Ch. 1, Ch. 10): unmatched answers that many players
-  give are alias candidates; questions nobody can crack are retirement candidates.
+- **`submissions`** — every answer a player locks, with the time taken and
+  whether it took the round. This is the flywheel (Ch. 1, Ch. 10): if players keep
+  reaching for the board's fourth answer first, the board's order is wrong; a
+  question whose top answer nobody finds is a retirement candidate.
 - **`generation_events`** — one row per graph node transition. The trace.
 
 ---
 
 ## 7. Keeping the board secret
 
-The prototype matches answers in the browser, which means the browser must know
-the answers. Shipping the board to the client before the reveal makes the game
-trivially cheatable by anyone who opens devtools.
+Players choose their answer from buttons, and the buttons are the board's own
+answers. So the words are not the secret. **The order is.** A browser that knew
+which choice was the top answer could simply press it every round, and anyone who
+opens devtools can read whatever the browser was sent.
 
-So **answer checking is server-side.** `GET /v1/games/{code}` returns prompts,
-answer *counts* and point values — enough to render a hidden board — but no answer
-text. The client posts what the player typed; the API returns the verdict and,
-once the round closes, the full board.
+So the browser is never sent the order. It gets:
 
-Three things make this affordable rather than a compromise:
+- **nothing about the choices until answers open.** While the host reads the
+  question and the countdown runs, a phone has the prompt and a blank board;
+- **the choices as words, shuffled.** The same shuffle for both players, a new one
+  each round, so a button's position says nothing;
+- **a choice's place on the board only when that answer is turned over**, which is
+  also when both players are shown it.
+
+A press is sent as the button's position in that shuffled list, and the server
+alone turns it into a board slot. Three things make this affordable rather than a
+compromise:
 
 1. The round trip is ~50 ms, and it lands inside the deliberate 2.3-second reveal
    pause the design already has. The tension beat hides the network.
-2. Matching logic lives in one place and can be improved without shipping a client.
-3. Every check produces a `submissions` row — the flywheel data — as a side effect
+2. The rules live in one place and can be changed without shipping a client.
+3. Every lock produces a `submissions` row — the flywheel data — as a side effect
    of being correct rather than as extra instrumentation.
 
-There is no client-side matcher any more, and no bundled questions: the build that
-shipped fixtures and a browser-run opponent was a prototype, and it was removed
-when live play arrived. What a phone is allowed to know is decided in one place
-(`internal/live/view.go`), described next.
+An earlier version of the game had players type their answers and matched the text
+against the board, generously (plurals, typos, the panel's aliases). That matcher is
+gone, along with the questions that used to be bundled into the build. What a phone
+is allowed to know is decided in one place (`internal/live/view.go`), described next.
 
 ---
 
@@ -396,9 +404,9 @@ when live play arrived. What a phone is allowed to know is decided in one place
 
 Two people, two phones, one match. The rule that shapes this part of the system:
 **the match runs on the server and nowhere else.** A phone sends what its player did
-(pressed start, typed, locked an answer) and receives the state of the show to draw.
-It never runs a clock, never judges an answer, and never holds a board slot it has
-not earned.
+(pressed start, chose an answer, locked it) and receives the state of the show to
+draw. It never runs a clock, never judges an answer, and never learns where a choice
+sits on the board before it is turned over.
 
 An earlier build did the opposite: each browser ran its own private match against a
 server-planned opponent labelled "online". Two people opening the game in two
@@ -432,8 +440,9 @@ phone ──WebSocket──▶            │      │
 
 ### The protocol
 
-JSON over a WebSocket. A phone sends small intentions: `start`, `typing`, `lock`,
-`freeze`, `react`, `rematch`, `decide`, `ping`. The server answers with the **whole
+JSON over a WebSocket. A phone sends small intentions: `start`, `choosing`, `lock`
+(with the position of the button pressed), `freeze`, `react`, `rematch`, `decide`,
+`ping`. The server answers with the **whole
 state** each time it changes rather than a stream of deltas: a phone that drops for a
 few seconds is fully caught up by the next message. The first message is `hello`
 carrying a **seat ticket**; the ticket is never in a URL, so it never reaches an
@@ -445,13 +454,15 @@ a player back in their seat.
 
 ### What each phone is told
 
-`View(seat)` is the only way state reaches a phone, and it enforces three rules:
+`View(seat)` is the only way state reaches a phone, and it enforces four rules:
 
 1. **You are always player 0.** Each player sees themselves on the left; the view swaps
    seats for whoever is at seat 1, so nothing in the browser knows which seat it holds.
-2. **A board slot's text is withheld until it is earned** or the round closes.
-3. **The other player's locked answer is just "locked" until the reveal.** They can
-   see that you are typing and that you locked in. Never what you wrote.
+2. **The choices are not sent until answers open.**
+3. **A choice is words and nothing else** until its answer is turned over. Only then
+   is its board slot sent, and only then does the board show that slot's text.
+4. **The other player's locked answer is just "locked" until it goes on stage.** They
+   can see that you are choosing and that you locked in. Never which button.
 
 These are tested on the exact bytes a socket would carry, not on the data structure
 they came from, and the randomised test checks them after every step.
@@ -460,12 +471,34 @@ they came from, and the randomised test checks them after every step.
 
 Locks arrive one at a time under the room's lock, so "first" is simply the order the
 server received them. The first lock stops the clock on both screens at the same
-instant and begins the reveal. If it is on the board that player wins the round; if
-not, it is a strike and the other player gets a ten-second steal. An answer that
-reaches the server during that reveal, from a player whose screen had not yet frozen,
-is accepted as second: shown afterwards as "too slow", or used as the steal if the
-first answer was wrong. There is deliberately no latency compensation: it would need
-the server to trust a client-reported timestamp.
+instant and goes on stage. Then it is turned over:
+
+- **the top answer** wins the round outright;
+- **anything else is held**: it stays on the board, and the other player gets one
+  reply, with ten seconds on a fresh clock. A reply that ranks higher steals the
+  round; one that ranks lower, or none at all, leaves it with the player who was
+  first. The winner scores their own answer.
+
+An answer that reaches the server while the first is on stage, from a player whose
+screen had not yet frozen, is accepted as second. It is that player's reply if the
+first answer can be beaten, and is shown as "too slow" if it cannot. The same answer
+locked second is refused, and that player gets the ordinary reply instead. There is
+deliberately no latency compensation: it would need the server to trust a
+client-reported timestamp.
+
+### Why the round is shaped this way
+
+With typed answers, a wrong answer was possible, and the steal was the price of one.
+With buttons every choice is on the board, so "the first to lock wins" would reward
+whoever taps anything fastest: thinking would only cost you the round. The reply
+restores the point of the game, which is knowing what most people said. A blind tap
+is fast but beatable; the top answer is the only lock nobody can answer.
+
+It is also fair to both seats. If both players guess blind, the first to lock wins
+when they hit the top answer (one time in five on a five-answer board) or when the
+reply fails to beat them, and the two add up to exactly half the rounds. What tips
+it is knowledge: a player who knows the top answer wins by locking it first, and
+wins by replying with it if the other player got there first with something else.
 
 ### Dropping and coming back
 
@@ -543,13 +576,13 @@ actually have. Ours:
 duplicate / coverage / judge); mean judge score per criterion; panel coverage
 distribution; cost and token count per approved question; p50/p95 wall time.
 
-**Gameplay** — spins per category; board-hit rate per question (too easy / too
-hard); unmatched-answer rate (the alias-gap signal); round completion; rematch
-rate; share-link opens.
+**Gameplay** — spins per category; how often each answer on a board is the one
+locked first; how often the top answer is found; round completion; rematch rate;
+share-link opens.
 
-**The one number that matters.** `times_solved / times_served` per question, and
-the rate of answers that players type which the board does not accept. A question
-bank is good when players feel the board agrees with them. That is the business
+**The one number that matters.** How often the answer players reach for first is
+the one the board ranks first. A question bank is good when players feel the board
+agrees with them. That is the business
 metric the quality metrics must be tied to (Ch. 4).
 
 **Cost control.** Panel calls dominate volume, so the panel runs on the cheapest
@@ -600,7 +633,7 @@ apps/
     src/api/          API client, auth, hooks
   api/              Go service
     cmd/api           entrypoint
-    internal/         http, auth, store, spin, matching, config
+    internal/         http, auth, store, spin, config
     internal/live     the match: engine (pure rules), rooms, WebSocket protocol
     internal/voice    the host's voice: ElevenLabs, cache, daily budget
     internal/store/migrations/   numbered SQL migrations
@@ -639,8 +672,9 @@ clustering, board building, routing and the revision loop — exercisable offlin
 and reproducible. This is the same discipline Ch. 4 asks for when it says to
 evaluate every component independently as well as end to end.
 
-- **Go:** unit tests for matching, spin determinism, auth tokens; integration
-  tests against a real Postgres from compose.
+- **Go:** the match engine on a fake clock and rooms over real WebSockets (Section
+  7A); unit tests for spin determinism and auth tokens; integration tests against a
+  real Postgres from compose.
 - **Python:** graph tests against the fake provider; clustering and board-building
   are pure functions and tested as such.
 - **Web:** typecheck and production build; the existing headless browser driver

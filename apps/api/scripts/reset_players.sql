@@ -1,7 +1,7 @@
 -- Clears everything that players created, and keeps everything the show is made of.
 --
 -- Gone:   users and their sessions, spun games, matches, rounds, every answer a
---         player typed, feedback, and the played/solved counters on questions.
+--         player gave, feedback, and the played/solved counters on questions.
 -- Kept:   categories, questions and their answers, the AI generation history, and
 --         the cached host voice (paid for, and independent of any player).
 --

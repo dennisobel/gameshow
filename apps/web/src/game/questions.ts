@@ -1,19 +1,17 @@
 // The shape of a question as the screens receive it. The questions themselves
 // come from the server, one round at a time; nothing is bundled here.
 
+/** One slot on the board. */
 export interface Answer {
-  /** Empty until the answer is earned or the round closes. */
+  /** Empty until the slot is turned over. */
   text: string
   points: number
-  /** Always empty on a phone: what a board will accept is never sent. */
-  aliases: string[]
 }
 
 export interface Question {
   id: string
   prompt: string
   answers: Answer[]
-  decoys: string[]
 }
 
 export type RoundKind = 'normal' | 'double' | 'final' | 'sudden'

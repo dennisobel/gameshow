@@ -115,8 +115,12 @@ export function AboutSheet() {
     <Sheet open={overlay === 'about'} onOpenChange={(o) => !o && setOverlay(null)} title="About">
       <div className="space-y-3 pb-4 text-ink-soft">
         <p>
-          <strong className="text-ink">{SHOW_NAME}</strong> is a two-player game show run by an AI host, {HOST_NAME}. Two people race to name the answers most
+          <strong className="text-ink">{SHOW_NAME}</strong> is a two-player game show run by an AI host, {HOST_NAME}. Two people race to pick the answers most
           people gave.
+        </p>
+        <p>
+          Every round shows the board's answers as buttons, in a shuffled order. The first to lock one sets the bar. The top answer wins the round on the spot.
+          Anything else can be beaten: the other player gets one reply, and a higher answer steals the round.
         </p>
         <p>
           Play a friend in another city, or practise against the computer. The clock, the scoring and who answered first are all decided by the game server, so

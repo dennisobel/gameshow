@@ -7,10 +7,15 @@ import type { RoundKind } from './questions'
 
 export interface LiveSub {
   player: number
-  text: string
+  option: number | null
   at: number
-  match: number | null
+  tile: number | null
   steal: boolean
+}
+
+export interface LiveOption {
+  text: string
+  tile: number | null
 }
 
 export interface LiveTile {
@@ -24,7 +29,7 @@ export interface LiveRound {
     kind: RoundKind
     multiplier: number
     seconds: number
-    question: { id: string; prompt: string; answers: { text: string; points: number; aliases: string[] }[]; decoys: string[] }
+    question: { id: string; prompt: string; answers: { text: string; points: number }[] }
   }
   number: number
   phase: Phase
@@ -34,18 +39,20 @@ export interface LiveRound {
   deadline: number | null
   duration: number
   frozenAt: number | null
+  options: LiveOption[]
   subs: LiveSub[]
   current: LiveSub | null
   isSteal: boolean
   stealBy: number | null
   stealOpen: boolean
+  stolen: boolean
   tiles: LiveTile[]
   struck: number[]
   winner: number | null
   awarded: number
   streakBonus: boolean
-  typingUntil: [number, number]
-  typingFrom: [number, number]
+  choosingUntil: [number, number]
+  choosingFrom: [number, number]
 }
 
 export interface LivePlayer {
@@ -94,7 +101,7 @@ export interface RoomInfo {
 export type ServerMessage =
   | { t: 'state'; v: LiveView; room: RoomInfo }
   | { t: 'pong'; c: number; s: number }
-  | { t: 'typing'; until: number }
+  | { t: 'choosing'; until: number }
   | { t: 'reaction'; e: string }
   | { t: 'error'; code: string; message: string }
   | { t: 'closed'; reason: string }
@@ -103,8 +110,8 @@ export type ClientMessage =
   | { t: 'hello'; token: string }
   | { t: 'ping'; c: number }
   | { t: 'start' }
-  | { t: 'typing' }
-  | { t: 'lock'; text: string }
+  | { t: 'choosing' }
+  | { t: 'lock'; option: number }
   | { t: 'freeze' }
   | { t: 'react'; e: string }
   | { t: 'rematch' }

@@ -130,7 +130,7 @@ export function TopBar({ onBack, title, left, right }: TopBarProps) {
   )
 }
 
-/** Animated "typing" dots: somebody is busy answering. */
+/** Animated dots: somebody is busy answering. */
 export function Dots({ className }: { className?: string }) {
   return (
     <span className={cn('inline-flex items-center gap-1', className)} aria-hidden="true">

@@ -60,7 +60,7 @@ function PlayerChip({ player, status = 'idle', align }: { player: PlayerId; stat
           <AnimatedNumber value={p.score} className="font-display text-[2rem] font-extrabold leading-none text-ink" />
           {status === 'locked' && <LockSimpleIcon size={16} weight="fill" className="text-gold" aria-label="Locked in" />}
           {status === 'struck' && (
-            <span className="grid size-5 place-items-center rounded bg-wrong text-white" aria-label="Strike">
+            <span className="grid size-5 place-items-center rounded bg-wrong text-white" aria-label="Fell short">
               <XIcon size={13} weight="bold" />
             </span>
           )}
