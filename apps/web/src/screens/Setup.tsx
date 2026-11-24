@@ -5,6 +5,8 @@ import { useGame } from '@/game/GameContext'
 import { CategoryStrip } from '@/components/CategoryStrip'
 import { HostBlock } from '@/components/Host'
 import { AVATAR_NAMES, PlayerAvatar } from '@/components/PlayerAvatar'
+import { RegionPicker } from '@/components/RegionPicker'
+import { regionName } from '@/game/region'
 import { ScreenShell, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -131,9 +133,18 @@ function PlayerSetup({ mode }: { mode: 'live' | 'bot' }) {
           {sharedGame ? (
             <p className="w-full rounded-2xl border border-gold/40 bg-stage-800/70 px-3 py-2.5 text-sm font-semibold text-ink-soft">
               Playing the same <span className="text-ink">{sharedGame.title}</span> board a friend shared.
+              {sharedGame.region && (
+                <>
+                  {' '}
+                  Its questions are from <span className="text-ink">{regionName(sharedGame.region)}</span>.
+                </>
+              )}
             </p>
           ) : (
-            <CategoryStrip className="w-full" />
+            <>
+              <CategoryStrip className="w-full" />
+              <RegionPicker className="w-full" />
+            </>
           )}
         </motion.div>
 

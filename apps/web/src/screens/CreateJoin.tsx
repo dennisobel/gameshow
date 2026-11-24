@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { SignInIcon } from '@phosphor-icons/react'
 import { useGame } from '@/game/GameContext'
+import { regionName } from '@/game/region'
 import type { ApiRoomPeek } from '@/api/types'
 import { HostBlock } from '@/components/Host'
 import { Dots, ScreenShell, TopBar } from '@/components/Stage'
@@ -81,7 +82,7 @@ export function JoinGame() {
   } else if (lookup.state === 'found') {
     const { room } = lookup
     if (room.status === 'open' && room.mode === 'live') {
-      hint = `${room.host.name}'s ${room.category.name} game is waiting for you.`
+      hint = `${room.host.name}'s ${room.category.name} game is waiting for you.${room.region ? ` Its questions are from ${regionName(room.region)}.` : ''}`
       tone = 'text-correct'
     } else if (room.mode === 'bot') {
       hint = 'That is a game against the computer; nobody else can join it.'

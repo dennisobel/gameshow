@@ -93,6 +93,8 @@ export interface RoomInfo {
   /** Which seat this phone holds: 0 created the room. */
   me: number
   category: { slug: string; name: string }
+  /** Where the questions are from, as a country code; blank for everyone. */
+  region: string
   shareCode: string
   rounds: number
   difficulty: string

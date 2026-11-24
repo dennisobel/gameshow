@@ -3,6 +3,7 @@ import {
   type ApiCategory,
   type ApiGame,
   type ApiLeaderRow,
+  type ApiRegion,
   type ApiRoomPeek,
   type ApiRoomTicket,
   type ApiUser,
@@ -213,14 +214,25 @@ class ApiClient {
 
   // --------------------------------------------------------------- content
 
-  async categories() {
+  /** The categories, each counting the questions this player could be asked: for
+   *  everyone, plus the chosen region's if there is one. */
+  async categories(region = '') {
+    const query = region ? `?region=${encodeURIComponent(region)}` : ''
     const { categories } = await this.request<{ categories: ApiCategory[] }>(
       'GET',
-      '/v1/categories',
+      `/v1/categories${query}`,
       undefined,
       { auth: false },
     )
     return categories
+  }
+
+  /** The regions a player can choose to be asked about. */
+  async regions() {
+    const { regions } = await this.request<{ regions: ApiRegion[] }>('GET', '/v1/regions', undefined, {
+      auth: false,
+    })
+    return regions
   }
 
   game(code: string) {
@@ -235,6 +247,8 @@ class ApiClient {
   createRoom(body: {
     category?: string
     gameCode?: string
+    /** Where the questions should be from; left out for everyone's. Ignored with a gameCode. */
+    region?: string
     name: string
     avatar: number
     bot: boolean

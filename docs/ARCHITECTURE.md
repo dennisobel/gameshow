@@ -289,10 +289,19 @@ lineage; Ch. 10 asks us to know *why* an output happened. The `generations` and
 
 ### Human in the loop
 
-Approval thresholds start strict and open up as we gain evidence, following
-Microsoft's Crawl-Walk-Run framing (Ch. 1):
+**People write questions too.** The graph above is one way a question enters the bank;
+the other is a person writing it in the **back office** ([BACKOFFICE.md](BACKOFFICE.md)),
+which was built because the product owner wants to curate what goes into the game
+rather than depend on the model for it. The two share one table and one set of states,
+and the game does not care which wrote a question (`questions.source` says: `seed`,
+`ai` or `human`). What the AI contributes is drafts, which arrive as `review` for a
+person to edit, approve or archive, and what it keeps is the hosting.
 
-- **Crawl (now):** everything lands in the review queue. An editor approves.
+Approval thresholds for the AI's drafts start strict and open up as we gain
+evidence, following Microsoft's Crawl-Walk-Run framing (Ch. 1):
+
+- **Crawl (now):** everything lands in the review queue. An editor approves, in the
+  back office or through `/v1/admin/review`.
 - **Walk:** auto-approve above a high combined score; queue the rest.
 - **Run:** auto-approve by default; queue only the uncertain and sample the rest.
 
@@ -364,6 +373,39 @@ Notes on the parts that carry weight:
   reaching for the board's fourth answer first, the board's order is wrong; a
   question whose top answer nobody finds is a retirement candidate.
 - **`generation_events`** — one row per graph node transition. The trace.
+- **`questions.region`** — `global`, or an upper-case ISO 3166-1 alpha-2 code. One
+  per question, not a list: a board is a survey of what people in one place said, so
+  the same wording in Nairobi and in Lagos is two questions with two boards.
+- **`questions.times_asked` / `last_asked_at`** — how often a question has been put to
+  players: a round was played with it, counted once when that round's row is first
+  written (`CloseRound`), so a retry cannot inflate it. Back-filled by migration 0004
+  from `match_rounds`. This is what the back office shows an editor who is refreshing
+  the bank. `times_served` (games it was drawn into) is a looser number and is kept
+  separate.
+- **`questions.revision`, `created_by`, `updated_by`, `edited_at`** — authorship, and
+  the number an editor's save is checked against, so two editors cannot silently
+  overwrite each other. `updated_at` is no use for "recently edited": every round played
+  touches the counters and bumps it.
+- **`questions.seed_key`** — ties a row to the starter file, so that file, which is
+  loaded on every start, never resurrects a question an editor archived or edited.
+
+### What a game may ask a player
+
+The pool is **approved questions in the chosen category that are Global, plus those of
+the region the player chose**, if they chose one. A regional question is never asked of
+a player who did not choose its region. One SQL condition (`regionClause` in
+`store/catalog.go`) does the counting on the category cards, the drawing of questions
+and tie-breakers, and the deciding of which regions are offered, so those cannot
+disagree.
+
+From that pool `spin.Choose` picks the game. First the **mix**: at least half the rounds
+come from the player's region when it has that many and the rest from Global, each side
+making up the other's shortfall. Then **freshness**, inside each side: questions this
+player has never played first, in random order, then those played longest ago
+(`store.LastPlayed`, read from `match_rounds`). It is a pure function of its inputs and
+the seed, so a spin is reproducible, and `spin.Plan` then arranges the chosen questions
+into a show. A game records the region it was *dealt* for, which is none if its category
+had nothing for the region asked: the lobby and the share link say what is true.
 
 ---
 
@@ -541,7 +583,10 @@ able to keep it.
 - **Short-lived JWT access token (15 min) + rotating opaque refresh token.**
   Refresh tokens are stored only as hashes, are single-use, and are revoked as a
   family on reuse — detecting replay of a stolen token.
-- **Roles:** `player`, `editor` (review queue), `admin`.
+- **Roles:** `player`, `editor` (the back office and the review queue), `admin` (the
+  same powers today). A role is set only in the database or with `make editor`; no
+  request can grant one, and registering always makes a player. The back office's
+  responses are never cached, because they show what players are never told.
 
 ---
 
@@ -628,14 +673,17 @@ all of it.
 
 ```
 apps/
-  web/              React SPA (Vite) and its nginx image
+  web/              React SPA (Vite) and the nginx image that also serves the back office
     src/game/         what the screens draw from, the live connection, host script
     src/api/          API client, auth, hooks
+  backoffice/       React SPA served under /admin/: where the questions are written
   api/              Go service
-    cmd/api           entrypoint
+    cmd/api           entrypoint (also `-make-editor`, which creates an editor account)
     internal/         http, auth, store, spin, config
     internal/live     the match: engine (pure rules), rooms, WebSocket protocol
     internal/voice    the host's voice: ElevenLabs, cache, daily budget
+    internal/editorial what makes a question valid, shared with the back office's form
+    internal/testdb   a throwaway Postgres database per test
     internal/store/migrations/   numbered SQL migrations
   ai/               Python service
     app/              FastAPI app, worker
@@ -674,8 +722,15 @@ evaluate every component independently as well as end to end.
 
 - **Go:** the match engine on a fake clock and rooms over real WebSockets (Section
   7A); unit tests for spin determinism and auth tokens; integration tests against a
-  real Postgres from compose.
+  real Postgres (`internal/testdb`, a fresh database per test, skipped when
+  `TEST_DATABASE_URL` is unset: `make test-api-db`). Those cover what the back office
+  writes and counts, the seed's refusal to undo an editor's work, and what a game asks a
+  player (the mix, the region rule, not repeating) over the real router and database.
 - **Python:** graph tests against the fake provider; clustering and board-building
   are pure functions and tested as such.
-- **Web:** typecheck and production build; the existing headless browser driver
-  replays a full match.
+- **Web:** typecheck and production build; the rules each front end shows are unit
+  tested against the same cases as their Go counterparts (`npm test`). A headless
+  browser was used to drive real matches and the back office in Chrome and Firefox.
+- **Planted bugs.** The tests that guard what players are asked, and what the back
+  office counts, were checked by planting bugs one at a time and confirming that a test
+  fails. A bug that survives is a test that is missing, or a change that was not a bug.

@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const userCols = `id, email, display_name, avatar, is_guest, role, created_at`
@@ -75,6 +78,93 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName string, avata
 
 func (s *Store) TouchUser(ctx context.Context, id string) {
 	_, _ = s.pool.Exec(ctx, `UPDATE users SET last_seen_at = now() WHERE id = $1`, id)
+}
+
+// PasswordHashFor returns the stored hash for an account that has a password,
+// for checking the current one before it is changed. A guest has none.
+func (s *Store) PasswordHashFor(ctx context.Context, id string) (string, error) {
+	var hash *string
+	if err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, id).Scan(&hash); err != nil {
+		return "", translate(err)
+	}
+	if hash == nil {
+		return "", ErrNotFound
+	}
+	return *hash, nil
+}
+
+// SetPassword replaces an account's password and ends every session it has.
+//
+// A password changed because it may be known to someone else must not leave that
+// someone signed in, so every refresh token is revoked. The caller signs the
+// person who made the change back in on this device.
+func (s *Store) SetPassword(ctx context.Context, id, passwordHash string) error {
+	return translate(s.tx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE users SET password_hash = $2 WHERE id = $1 AND NOT is_guest`, id, passwordHash)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx,
+			`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, id)
+		return err
+	}))
+}
+
+// UpsertStaff makes sure an account with this email exists and has this role.
+// It is how the first editor gets in: roles are never granted over the network.
+//
+// A new account needs a password. For an account that exists, a non-empty
+// passwordHash replaces its password (and ends its sessions); an empty one leaves
+// it alone, so promoting someone does not lock them out.
+func (s *Store) UpsertStaff(ctx context.Context, email, passwordHash, displayName, role string) (User, bool, error) {
+	var out User
+	created := false
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&id)
+		switch {
+		case err == nil:
+			if _, err := tx.Exec(ctx, `
+				UPDATE users
+				   SET role = $2,
+				       display_name = COALESCE(NULLIF($3, ''), display_name),
+				       password_hash = COALESCE(NULLIF($4, ''), password_hash)
+				 WHERE id = $1`, id, role, displayName, passwordHash); err != nil {
+				return err
+			}
+			if passwordHash != "" {
+				if _, err := tx.Exec(ctx,
+					`UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, id); err != nil {
+					return err
+				}
+			}
+		case err == pgx.ErrNoRows:
+			if passwordHash == "" {
+				return ErrNotFound
+			}
+			// Only a new account is named after its email. For one that exists, an
+			// empty name means "keep the one they have".
+			if displayName == "" {
+				displayName, _, _ = strings.Cut(email, "@")
+			}
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO users (email, password_hash, display_name, is_guest, role)
+				VALUES ($1, $2, $3, false, $4)
+				RETURNING id`, email, passwordHash, displayName, role).Scan(&id); err != nil {
+				return err
+			}
+			created = true
+		default:
+			return err
+		}
+		out, err = scanUser(tx.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, id))
+		return err
+	})
+	return out, created, translate(err)
 }
 
 // ---------------------------------------------------------------- sessions

@@ -67,6 +67,8 @@ type env struct {
 	hub  *Hub
 	srv  *httptest.Server
 	pers *memPersister
+	// region is the region new rooms are dealt for; "" is everyone, as in most tests.
+	region string
 }
 
 // fastTimings runs the show at a quarter of its normal pace so a test finishes
@@ -100,9 +102,9 @@ func (e *env) create(bot bool, deck Deck) (*Room, SeatTicket) {
 	e.t.Helper()
 	room, ticket, err := e.hub.Create(CreateParams{
 		UserID: "host-user", Player: PlayerInfo{Name: "Nairobi", Avatar: 1}, Bot: bot, Difficulty: "medium",
-		Deck: deck, Game: GameInfo{ID: "g1", ShareCode: "SHARE1", Category: CategoryInfo{Slug: "food", Name: "Food"}},
+		Deck: deck, Game: GameInfo{ID: "g1", ShareCode: "SHARE1", Region: e.region, Category: CategoryInfo{Slug: "food", Name: "Food"}},
 		Respin: func(context.Context) (Deck, GameInfo, error) {
-			return testDeck(), GameInfo{ID: "g2", ShareCode: "SHARE2", Category: CategoryInfo{Slug: "food", Name: "Food"}}, nil
+			return testDeck(), GameInfo{ID: "g2", ShareCode: "SHARE2", Region: e.region, Category: CategoryInfo{Slug: "food", Name: "Food"}}, nil
 		},
 	})
 	if err != nil {
@@ -752,6 +754,51 @@ func TestRematchNeedsBothAndDealsAFreshGame(t *testing.T) {
 	b.waitFor("a fresh game", func(s stateMsg) bool { return s.View.Screen == ScreenIntro })
 	if s := a.state(); s.View.Players[0].Score != 0 || s.View.Players[1].Score != 0 || s.Room.ShareCode != "SHARE2" {
 		t.Fatalf("a rematch starts from zero on a new board: %+v %q", s.View.Players, s.Room.ShareCode)
+	}
+}
+
+// The questions a room asks may be written for one region. Both phones are told so in the
+// lobby, a friend who only has the code can see it before they join, and a rematch is
+// dealt from the same region rather than quietly going back to everyone's questions.
+func TestTheRoomSaysWhereItsQuestionsAreFrom(t *testing.T) {
+	e := newEnv(t)
+	e.region = "KE"
+	oneRound := testDeck()
+	oneRound.Rounds = oneRound.Rounds[:1]
+	oneRound.Rounds[0].Kind = KindNormal
+	room, a, b := e.twoPhones(oneRound, 0, 0)
+
+	raw, err := json.Marshal(room.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"region":"KE"`) {
+		t.Errorf("what a friend sees before joining is %s, want it to say Kenya", raw)
+	}
+	for _, p := range []*phone{a, b} {
+		if got := p.state().Room.Region; got != "KE" {
+			t.Errorf("%s is told the questions are from %q in the lobby, want KE", p.name, got)
+		}
+	}
+
+	toFaceoff(a, b)
+	a.choose("Keys")
+	a.waitFor("the result", func(s stateMsg) bool { return s.View.Screen == ScreenResult })
+	b.waitFor("the result", func(s stateMsg) bool { return s.View.Screen == ScreenResult })
+	a.send(clientMsg{T: "rematch"})
+	b.send(clientMsg{T: "rematch"})
+	for _, p := range []*phone{a, b} {
+		s := p.waitFor("a fresh game", func(s stateMsg) bool { return s.View.Screen == ScreenIntro })
+		if s.Room.ShareCode != "SHARE2" || s.Room.Region != "KE" {
+			t.Errorf("%s after the rematch: board %q from %q, want a new board still from KE", p.name, s.Room.ShareCode, s.Room.Region)
+		}
+	}
+
+	// A room dealt for everyone says so by saying nothing, not by naming a region.
+	e.region = ""
+	plain, _ := e.create(false, testDeck())
+	if got := plain.Public().Region; got != "" {
+		t.Errorf("a room dealt for everyone reports region %q", got)
 	}
 }
 

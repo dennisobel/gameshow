@@ -5,6 +5,7 @@ import { useGame } from '@/game/GameContext'
 import type { PlayerId } from '@/game/machine'
 import { PERSONALITIES } from '@/game/host'
 import { SHOW_NAME } from '@/game/questions'
+import { regionName } from '@/game/region'
 import { HostBlock } from '@/components/Host'
 import { PlayerAvatar } from '@/components/PlayerAvatar'
 import { Dots, ScreenShell, TopBar } from '@/components/Stage'
@@ -70,17 +71,20 @@ function Seat({ player, presence }: { player: PlayerId; presence: Presence }) {
   )
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, children, note }: { label: string; children: React.ReactNode; note?: string }) {
   return (
-    <div className="flex min-h-11 items-center justify-between gap-3 border-b border-white/5 last:border-0">
-      <span className="text-sm font-bold text-ink-muted">{label}</span>
-      <span className="text-right font-bold text-ink">{children}</span>
+    <div className="flex min-h-11 items-center justify-between gap-3 border-b border-white/5 py-1 last:border-0">
+      <span className="shrink-0 text-sm font-bold text-ink-muted">{label}</span>
+      <span className="text-right font-bold text-ink">
+        {children}
+        {note && <span className="block text-xs font-semibold text-ink-muted">{note}</span>}
+      </span>
     </div>
   )
 }
 
 export function Lobby() {
-  const { state, settings, updateSettings, setLevel, showToast, startMatch, leaveRoom, play } = useGame()
+  const { state, settings, updateSettings, setLevel, showToast, startMatch, leaveRoom, play, askedRegion } = useGame()
   const room = state.room
   const code = room?.code ?? ''
   const computer = room?.mode === 'bot'
@@ -208,6 +212,23 @@ export function Lobby() {
             Game settings
           </h2>
           <Row label="Category">{room?.category.name ?? '…'}</Row>
+          {/* The host chose where the questions are from; a friend who joined plays that, and
+              is told whose choice it was rather than left to wonder. The view always puts
+              this phone's player first, so the host is the other one on a friend's phone.
+              A host who asked for a region the category has nothing for yet is told why the
+              board is everyone's, instead of being left to think it was ignored. */}
+          <Row
+            label="Questions from"
+            note={
+              room?.me === 1
+                ? `${state.players[1].name}'s choice`
+                : room && !room.region && askedRegion
+                  ? `No ${regionName(askedRegion)} questions in ${room.category.name} yet`
+                  : undefined
+            }
+          >
+            {room ? regionName(room.region) : '…'}
+          </Row>
           <Row label="Rounds">{room ? `${room.rounds} · final ×3` : '…'}</Row>
           {computer && (
             <>

@@ -2,7 +2,7 @@
   "name": "on-the-board",
   "private": true,
   "version": "0.1.0",
-  "description": "On The Board: a two-player, AI-hosted game show. A monorepo of apps/web (React), apps/api (Go) and apps/ai (Python).",
+  "description": "On The Board: a two-player, AI-hosted game show. A monorepo of apps/web (the game), apps/backoffice (where the questions are written), apps/api (Go) and apps/ai (Python).",
   "workspaces": [
     "apps/*"
   ],
@@ -11,9 +11,11 @@
   },
   "scripts": {
     "dev": "npm run dev --workspace @ontheboard/web",
-    "build": "npm run build --workspace @ontheboard/web",
+    "dev:admin": "npm run dev --workspace @ontheboard/backoffice",
+    "build": "npm run build --workspaces",
     "preview": "npm run preview --workspace @ontheboard/web",
-    "typecheck": "npm run typecheck --workspace @ontheboard/web"
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm test --workspaces --if-present"
   },
   "devDependencies": {
     "puppeteer-core": "^25.12.0"

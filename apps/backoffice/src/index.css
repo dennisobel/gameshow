@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------
+   Backstage: the game's "Studio Night" palette, turned down for long
+   sessions at a desk. Same indigo stage and the same gold, but flatter,
+   quieter and denser, because this is where the work gets done and the
+   show gets made, not the show itself.
+
+   Every pair of text and surface below was measured, not judged: see
+   docs/BACKOFFICE.md. The one chart colour, --color-series, is the brand
+   violet stepped down into the data-viz lightness band for a dark surface
+   (the brand's own #9b7bff is a hair outside it).
+   ------------------------------------------------------------------ */
+@theme {
+  --font-sans: "Nunito", ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Only for the board preview, where it is what the game itself uses. */
+  --font-board: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+
+  --color-page: #06051a;
+  --color-surface: #0d0b29;
+  --color-raised: #131038;
+  --color-high: #1a1646;
+  --color-grid: #1c1848;
+  --color-axis: #2f2970;
+  --color-line: rgb(255 255 255 / 0.09);
+  --color-line-strong: rgb(255 255 255 / 0.18);
+
+  --color-ink: #f6f4ff;
+  --color-ink-soft: #d4cff5;
+  --color-ink-muted: #a39dd3;
+  --color-ink-faint: #9a94c9;
+
+  --color-gold: #ffc940;
+  --color-gold-soft: #ffe39a;
+  --color-gold-deep: #e08a00;
+  --color-host: #9b7bff;
+  --color-host-text: #b6a1ff;
+  --color-host-deep: #5b3fd9;
+  --color-series: #8f6df5;
+
+  /* Status: fixed meanings, always shown with an icon and a word. */
+  --color-good: #0ca30c;
+  --color-good-text: #4ade80;
+  --color-warning: #fab219;
+  --color-serious: #ec835a;
+  --color-critical: #d03b3b;
+  --color-error-text: #ff8f99;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    background: var(--color-page);
+    color-scheme: dark;
+  }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background: var(--color-page);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  button, [role="button"], a, label[for], select, summary {
+    cursor: pointer;
+  }
+  button:disabled, [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-gold);
+    outline-offset: 2px;
+  }
+  ::placeholder {
+    color: color-mix(in oklab, var(--color-ink-muted) 78%, transparent);
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-host) 55%, transparent);
+  }
+  /* A quiet scrollbar: the default white one is the loudest thing on a dark page. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-axis) transparent;
+  }
+  table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+}
+
+@layer utilities {
+  /* For columns of numbers that have to line up. Never on a big standalone figure:
+     equal-width digits make "121" look loose at display sizes. */
+  .tabular { font-variant-numeric: tabular-nums; }
+  .text-balance { text-wrap: balance; }
+  .text-pretty { text-wrap: pretty; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0 }
+  to { opacity: 1 }
+}
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(8px) }
+  to { opacity: 1; transform: translateY(0) }
+}
+@keyframes spin {
+  to { transform: rotate(360deg) }
+}
+@keyframes shimmer {
+  from { background-position: -200% 0 }
+  to { background-position: 200% 0 }
+}

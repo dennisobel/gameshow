@@ -31,7 +31,9 @@ func toRound(q store.Question, kind string, multiplier, seconds int) live.Round 
 // questions in their stored order, then the tie-breakers.
 func (s *Server) deckForGame(ctx context.Context, game store.Game) (live.Deck, error) {
 	var sudden []string
+	region := ""
 	if cfg, err := s.store.GameConfig(ctx, game.ID); err == nil {
+		region, _ = cfg["region"].(string)
 		if list, ok := cfg["sudden"].([]any); ok {
 			for _, v := range list {
 				if id, ok := v.(string); ok {
@@ -42,7 +44,7 @@ func (s *Server) deckForGame(ctx context.Context, game store.Game) (live.Deck, e
 	}
 	if len(sudden) == 0 {
 		// A game spun before tie-breakers were stored still needs some.
-		if more, err := s.store.RandomApprovedQuestionIDs(ctx, game.QuestionIDs, suddenDeathQuestions); err == nil {
+		if more, err := s.store.RandomApprovedQuestionIDs(ctx, game.QuestionIDs, suddenDeathQuestions, region); err == nil {
 			sudden = more
 		}
 	}
@@ -81,18 +83,49 @@ func (s *Server) deckForGame(ctx context.Context, game store.Game) (live.Deck, e
 	return deck, nil
 }
 
-func gameInfo(g store.Game, c store.Category) live.GameInfo {
+// gameRegion is the region a stored game was dealt for: "" if it was dealt for everyone.
+// A game spun before regions existed has none recorded, which reads the same way.
+func (s *Server) gameRegion(ctx context.Context, game store.Game) string {
+	cfg, err := s.store.GameConfig(ctx, game.ID)
+	if err != nil {
+		return ""
+	}
+	region, _ := cfg["region"].(string)
+	return region
+}
+
+func gameInfo(g store.Game, c store.Category, region string) live.GameInfo {
 	return live.GameInfo{
 		ID: g.ID, ShareCode: g.ShareCode, Rounds: g.Rounds,
 		Category: live.CategoryInfo{Slug: c.Slug, Name: c.Name},
+		Region:   region,
+	}
+}
+
+// rematch deals the board for a rematch: a fresh one in the same category, from the region
+// the host asked for. It is dealt for the host as they are now, so the freshness rule steers
+// away from the board they have just played, and the room is told what the new board was
+// dealt for, which is what it then says.
+func (s *Server) rematch(uid, categorySlug string, rounds int, difficulty, asked string) live.Spinner {
+	return func(ctx context.Context) (live.Deck, live.GameInfo, error) {
+		g, c, err := s.spinGame(ctx, uid, categorySlug, rounds, difficulty, asked)
+		if err != nil {
+			return live.Deck{}, live.GameInfo{}, err
+		}
+		d, err := s.deckForGame(ctx, g)
+		return d, gameInfo(g, c, s.gameRegion(ctx, g)), err
 	}
 }
 
 // -------------------------------------------------------------- the rooms
 
 type createRoomRequest struct {
-	Category   string `json:"category"`
-	GameCode   string `json:"gameCode"` // play an already-spun board instead
+	Category string `json:"category"`
+	GameCode string `json:"gameCode"` // play an already-spun board instead
+	// Region is the one the host chose to be asked questions from. Blank, or anything that
+	// is not a region, means Global only. It is ignored for an already-spun board, which
+	// keeps the region it was dealt for.
+	Region     string `json:"region"`
 	Name       string `json:"name"`
 	Avatar     int    `json:"avatar"`
 	Bot        bool   `json:"bot"`
@@ -129,10 +162,17 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	var game store.Game
 	var cat store.Category
 	var err error
+	// asked is the region the host wants their games dealt from, and is what a rematch is
+	// dealt from. What a particular board was dealt for can differ (see spinGame), and the
+	// room reports that: it says where its questions are from, not where the host hoped.
+	asked := playerRegion(req.Region)
 	if code := strings.ToUpper(strings.TrimSpace(req.GameCode)); code != "" {
 		game, cat, err = s.store.GameByCode(ctx, code)
+		if err == nil {
+			asked = s.gameRegion(ctx, game)
+		}
 	} else {
-		game, cat, err = s.spinGame(ctx, uid, req.Category, req.Rounds, req.Difficulty)
+		game, cat, err = s.spinGame(ctx, uid, req.Category, req.Rounds, req.Difficulty, asked)
 	}
 	if err != nil {
 		writeSpinError(w, err)
@@ -145,24 +185,14 @@ func (s *Server) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A rematch is a fresh board in the same category, never the one just played.
-	respin := func(ctx context.Context) (live.Deck, live.GameInfo, error) {
-		g, c, err := s.spinGame(ctx, uid, cat.Slug, game.Rounds, req.Difficulty)
-		if err != nil {
-			return live.Deck{}, live.GameInfo{}, err
-		}
-		d, err := s.deckForGame(ctx, g)
-		return d, gameInfo(g, c), err
-	}
-
 	room, ticket, err := s.hub.Create(live.CreateParams{
 		UserID:     uid,
 		Player:     live.PlayerInfo{Name: name, Avatar: clampAvatar(req.Avatar)},
 		Bot:        req.Bot,
 		Difficulty: req.Difficulty,
 		Deck:       deck,
-		Game:       gameInfo(game, cat),
-		Respin:     respin,
+		Game:       gameInfo(game, cat, s.gameRegion(ctx, game)),
+		Respin:     s.rematch(uid, cat.Slug, game.Rounds, req.Difficulty, asked),
 	})
 	if err != nil {
 		writeRoomError(w, err)

@@ -3,10 +3,12 @@
 // Flags let the same binary run one-off tasks, so compose and the Makefile do
 // not need a second image:
 //
-//	api              serve
-//	api -migrate     apply migrations and exit
-//	api -seed        load the seed bank and exit
-//	api -healthcheck probe the local server and exit (used by the container healthcheck)
+//	api                  serve
+//	api -migrate         apply migrations and exit
+//	api -seed            load the seed bank and exit
+//	api -make-editor     create (or promote) a back-office account and exit; see
+//	                     -email, -name, -role, and EDITOR_PASSWORD in the environment
+//	api -healthcheck     probe the local server and exit (used by the container healthcheck)
 package main
 
 import (
@@ -34,6 +36,11 @@ func main() {
 		doMigrate = flag.Bool("migrate", false, "apply database migrations and exit")
 		doSeed    = flag.Bool("seed", false, "load the seed question bank and exit")
 		doHealth  = flag.Bool("healthcheck", false, "probe the local server and exit")
+
+		doEditor    = flag.Bool("make-editor", false, "create or promote a back-office account and exit (password from EDITOR_PASSWORD)")
+		editorEmail = flag.String("email", "", "with -make-editor: the account's email")
+		editorName  = flag.String("name", "", "with -make-editor: the name shown beside what they write")
+		editorRole  = flag.String("role", "editor", "with -make-editor: editor or admin")
 	)
 	flag.Parse()
 
@@ -70,6 +77,17 @@ func main() {
 			log.Info("migrations applied")
 			return
 		}
+	}
+
+	// This must come before AbandonStaleMatches. The command is usually run inside
+	// the container that is serving games, and starting up as a second process
+	// would mark every match in progress there as abandoned.
+	if *doEditor {
+		if err := makeEditor(ctx, st, os.Stdout, *editorEmail, *editorName, *editorRole, os.Getenv("EDITOR_PASSWORD")); err != nil {
+			fmt.Fprintln(os.Stderr, "make-editor:", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Games live in memory, so none can still be in progress at start-up.

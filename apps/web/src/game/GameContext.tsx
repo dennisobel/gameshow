@@ -5,8 +5,9 @@ import { music, sfx, unlockAudio, type SfxName } from '@/lib/sound'
 import { onSpeaking, speak, stopSpeaking } from '@/lib/voice'
 import { vibrate } from '@/lib/utils'
 import { api, ApiError } from '@/api/client'
-import type { ApiCategory, ApiGame, ApiRoomPeek } from '@/api/types'
+import type { ApiCategory, ApiGame, ApiRegion, ApiRoomPeek } from '@/api/types'
 import { LiveConnection, loadTicket, saveTicket, type LiveStatus, type Ticket } from './live'
+import { remember, startingRegion } from './region'
 
 export interface Settings {
   hostVoice: boolean
@@ -38,6 +39,18 @@ export interface Reaction {
 
 const STORAGE_KEY = 'otb-settings-v1'
 const PROFILE_KEY = 'otb-profile-v1'
+const REGION_KEY = 'otb-region-v1'
+
+/** Where this player last chose to be asked questions from: a country code, "global", or
+ *  null if they never have. Anything else in storage is ignored. */
+function loadRegionChoice(): string | null {
+  try {
+    const raw = localStorage.getItem(REGION_KEY)
+    return raw && /^(global|[A-Z]{2})$/.test(raw) ? raw : null
+  } catch {
+    return null
+  }
+}
 
 function loadSettings(): Settings {
   const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -80,6 +93,8 @@ export interface SharedGame {
   code: string
   title: string
   rounds: number
+  /** Where its questions are from, as a country code; blank for everyone. */
+  region: string
 }
 
 export type CloseReason = string
@@ -114,6 +129,15 @@ interface GameContextValue {
   categories: ApiCategory[]
   selectedCategory: string | null
   setSelectedCategory: (slug: string) => void
+  /** The regions the game offers (empty until the editor has written enough for one). */
+  regions: ApiRegion[]
+  /** Where this player is asked questions from: a country code, or "" for Global. */
+  region: string
+  setRegion: (code: string) => void
+  /** The region this phone asked for when it opened the room it is in, or "" if none. A
+   *  board can come out as everyone's questions all the same, when its category has
+   *  nothing written for that region; the lobby says so. */
+  askedRegion: string
 
   /** The live connection to the room this phone is in. */
   link: LiveStatus
@@ -175,6 +199,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const [apiError, setApiError] = useState<string | null>(null)
   const [categories, setCategories] = useState<ApiCategory[]>([])
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
+  const [regions, setRegions] = useState<ApiRegion[]>([])
+  const [regionChoice, setRegionChoice] = useState<string | null>(loadRegionChoice)
+  // Which region the category counts on screen were read for.
+  const countedFor = useRef('')
+  const [askedRegion, setAskedRegion] = useState('')
   const [link, setLink] = useState<LiveStatus>('idle')
   const [sharedGame, setSharedGame] = useState<SharedGame | null>(null)
   const seq = useRef(0)
@@ -263,6 +292,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     conn.current = null
     saveTicket(null)
     setLink('idle')
+    setAskedRegion('')
     act({ type: 'LEAVE' })
   }, [act])
 
@@ -317,6 +347,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
     conn.current = null
     saveTicket(null)
     setLink('idle')
+    setAskedRegion('')
     act({ type: 'LEAVE' })
   }, [act])
 
@@ -329,7 +360,13 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setApiError(null)
     try {
       await api.ensureSession('Player', 0)
-      const cats = await api.categories()
+      // Regions are an extra: if they cannot be read the game is still playable, with
+      // everyone's questions, so that is no reason to refuse to start.
+      const offered = await api.regions().catch((): ApiRegion[] => [])
+      const start = startingRegion(loadRegionChoice(), offered, navigator.language)
+      const cats = await api.categories(start)
+      countedFor.current = start
+      setRegions(offered)
       setCategories(cats)
       setSelectedCategory((current) => current ?? cats[0]?.slug ?? null)
       setReady(true)
@@ -342,6 +379,40 @@ export function GameProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void connect()
   }, [connect])
+
+  // Where this player is asked questions from: their last choice, else their browser's own
+  // region if the game offers it, else Global. See startingRegion.
+  const region = useMemo(() => startingRegion(regionChoice, regions, navigator.language), [regionChoice, regions])
+
+  const setRegion = useCallback((code: string) => {
+    const value = remember(code)
+    setRegionChoice(value)
+    try {
+      localStorage.setItem(REGION_KEY, value)
+    } catch {
+      /* storage unavailable: the choice holds until the page is closed */
+    }
+  }, [])
+
+  // The categories say how many questions this player could be asked, which depends on the
+  // region; read them again when it changes, so a card never promises a game they cannot have.
+  useEffect(() => {
+    if (!ready || countedFor.current === region) return
+    let stale = false
+    api
+      .categories(region)
+      .then((cats) => {
+        if (stale) return
+        countedFor.current = region
+        setCategories(cats)
+      })
+      .catch(() => {
+        /* the counts stay as they were; starting a game reports a real failure */
+      })
+    return () => {
+      stale = true
+    }
+  }, [ready, region])
 
   // A page reload in the middle of a game puts the player straight back in it.
   useEffect(() => {
@@ -361,12 +432,15 @@ export function GameProvider({ children }: { children: ReactNode }) {
         const ticket = await api.createRoom({
           category: shared ? undefined : selectedCategory ?? undefined,
           gameCode: shared?.code,
+          // A shared board keeps the region it was dealt for, whatever this phone has chosen.
+          region: shared || !region ? undefined : region,
           name,
           avatar,
           bot,
           difficulty: settingsRef.current.difficulty,
         })
         setSharedGame(null)
+        setAskedRegion(shared ? '' : region)
         attach(ticket)
         return true
       } catch (err) {
@@ -374,7 +448,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         return false
       }
     },
-    [attach, selectedCategory, showToast],
+    [attach, region, selectedCategory, showToast],
   )
 
   const joinRoom = useCallback(
@@ -406,7 +480,12 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const loadShared = useCallback(async (code: string): Promise<ApiGame | null> => {
     try {
       const game = await api.game(code)
-      setSharedGame({ code: game.code, title: game.category.name || game.title, rounds: game.rounds.length })
+      setSharedGame({
+        code: game.code,
+        title: game.category.name || game.title,
+        rounds: game.rounds.length,
+        region: game.region ?? '',
+      })
       return game
     } catch {
       return null
@@ -530,6 +609,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
     categories,
     selectedCategory,
     setSelectedCategory,
+    regions,
+    region,
+    setRegion,
+    askedRegion,
     link,
     createRoom,
     joinRoom,

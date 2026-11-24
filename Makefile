@@ -6,7 +6,7 @@ COMPOSE := docker compose -f docker-compose.yml -f docker-compose.dev.yml
 
 CLOUDFLARED ?= cloudflared
 
-.PHONY: help install up db deploy deploy-check down logs ps rebuild clean migrate seed generate review editor-token reset-players tunnel test test-api test-ai test-web fmt
+.PHONY: help install up db deploy deploy-check down logs ps rebuild clean migrate seed generate review editor editor-token reset-players tunnel test test-api test-api-db test-ai test-web fmt
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -62,23 +62,31 @@ tunnel: ## Temporary public address for the game, so a friend in another city ca
 	@echo "Open the address it prints in YOUR browser too, and create the game from there."
 	$(CLOUDFLARED) tunnel --no-autoupdate --url http://localhost:$${WEB_PORT:-8088}
 
-editor-token: ## Print an access token for a throwaway editor (for /v1/admin/review)
+editor: ## Create or promote a back-office editor (make editor EMAIL=po@example.com NAME="Pat Owner" [ARGS=--generate])
+	@test -n "$(EMAIL)" || { echo 'usage: make editor EMAIL=po@example.com NAME="Pat Owner" [ARGS=--generate]'; exit 1; }
+	@bash scripts/make-editor.sh "$(EMAIL)" "$(NAME)" $(ARGS)
+
+editor-token: ## Print an access token for a throwaway editor (for scripting against /v1/admin)
 	@sh scripts/editor-token.sh
 
-reset-players: ## Delete every player, game and match, keep the questions (make reset-players CONFIRM=yes)
-	@test "$(CONFIRM)" = "yes" || { echo "This deletes all players, games, matches and the answers they gave. Re-run with CONFIRM=yes"; exit 1; }
+reset-players: ## Delete every player, game and match, keep questions and staff (make reset-players CONFIRM=yes)
+	@test "$(CONFIRM)" = "yes" || { echo "This deletes all players, games, matches, the answers they gave, and the asked/played counts on questions. Editors and questions are kept. Re-run with CONFIRM=yes"; exit 1; }
 	$(COMPOSE) exec -T postgres psql -U $${POSTGRES_USER:-ontheboard} -d $${POSTGRES_DB:-ontheboard} -v ON_ERROR_STOP=1 -f - < apps/api/scripts/reset_players.sql
 
 test: test-api test-ai test-web ## Run every test suite
 
-test-api: ## Go tests (unit + integration against compose Postgres)
+test-api: ## Go tests. The ones that need Postgres are skipped unless TEST_DATABASE_URL is set (see test-api-db)
 	cd apps/api && go vet ./... && go test ./...
+
+test-api-db: ## Go tests INCLUDING the ones that need Postgres, against the compose database (make db first)
+	cd apps/api && go vet ./... && TEST_DATABASE_URL="postgres://$${POSTGRES_USER:-ontheboard}:$${POSTGRES_PASSWORD:-ontheboard}@localhost:$${POSTGRES_PORT:-15432}/postgres?sslmode=disable" go test -count=1 ./...
 
 test-ai: ## Python tests (full graph on the fake provider)
 	cd apps/ai && uv run --extra dev pytest -q
 
-test-web: ## Typecheck and production build
+test-web: ## Typecheck, production build and the front-end rule tests
 	npm run build
+	npm test
 
 fmt: ## Format Go and Python
 	cd apps/api && go fmt ./...

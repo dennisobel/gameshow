@@ -2,24 +2,47 @@ package httpx
 
 import (
 	"context"
-	"math/rand/v2"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/dennisobel/gameshow/apps/api/internal/editorial"
 	"github.com/dennisobel/gameshow/apps/api/internal/spin"
 	"github.com/dennisobel/gameshow/apps/api/internal/store"
 )
 
 // ------------------------------------------------------------- categories
 
+// playerRegion reads the region a player chose, as it arrives in a request, into what the
+// store works with: "" for none (Global only), or an upper-case country code. Anything
+// that is not a region reads as none, so a stale or mistyped choice makes a game of
+// everyone's questions rather than an error.
+func playerRegion(raw string) string {
+	region, ok := editorial.NormalizeRegion(raw)
+	if !ok || region == editorial.RegionGlobal {
+		return ""
+	}
+	return region
+}
+
 func (s *Server) handleCategories(w http.ResponseWriter, r *http.Request) {
-	cats, err := s.store.Categories(r.Context())
+	cats, err := s.store.Categories(r.Context(), playerRegion(r.URL.Query().Get("region")))
 	if err != nil {
 		writeStoreError(w, err, "")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"categories": cats})
+}
+
+// handleRegions lists the regions a player can choose to be asked about. A region appears
+// once the editor has written enough live questions for it to change a game.
+func (s *Server) handleRegions(w http.ResponseWriter, r *http.Request) {
+	regions, err := s.store.OfferedRegions(r.Context())
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"regions": regions})
 }
 
 // ------------------------------------------------------------------- spin
@@ -28,6 +51,7 @@ type spinRequest struct {
 	Category   string `json:"category"`
 	Rounds     int    `json:"rounds"`
 	Difficulty string `json:"difficulty"`
+	Region     string `json:"region"`
 }
 
 type spinResponse struct {
@@ -60,32 +84,73 @@ const suddenDeathQuestions = 2
 
 // spinGame picks a set of questions from a category and stores the result, so a
 // share code replays exactly this game.
-func (s *Server) spinGame(ctx context.Context, ownerID, categorySlug string, rounds int, difficulty string) (store.Game, store.Category, error) {
+//
+// What it may pick depends on who it is for. A player who chose a region is asked mostly
+// that region's questions and some for everyone; a player who chose none is asked only
+// what is written for everyone. Either way it steers away from what this player has
+// already played. The rules, and the reasons for them, are in spin.Choose.
+func (s *Server) spinGame(ctx context.Context, ownerID, categorySlug string, rounds int, difficulty, region string) (store.Game, store.Category, error) {
 	if rounds <= 0 {
 		rounds = 5
 	}
 	rounds = min(rounds, 10)
+	region = playerRegion(region)
 
 	cat, err := s.store.CategoryBySlug(ctx, strings.TrimSpace(categorySlug))
 	if err != nil {
 		return store.Game{}, store.Category{}, err
 	}
-	ids, diffs, err := s.store.ApprovedQuestionIDs(ctx, cat.ID)
+	pool, err := s.store.PlayableQuestions(ctx, cat.ID, region)
 	if err != nil {
 		return store.Game{}, store.Category{}, err
 	}
-	if len(ids) < rounds {
+	if len(pool) < rounds {
 		return store.Game{}, store.Category{}, &spinError{http.StatusConflict, "bank_too_small",
 			"That category does not have enough approved questions yet."}
 	}
 
+	// What this player has already played. A failure here costs the steering, not the
+	// game: a spin must not fail because history could not be read.
+	ids := make([]string, len(pool))
+	for i, q := range pool {
+		ids[i] = q.ID
+	}
+	played, err := s.store.LastPlayed(ctx, ownerID, ids)
+	if err != nil {
+		s.log.Warn("could not read what a player has played; choosing without it", "err", err)
+		played = nil
+	}
+	cands := make([]spin.Candidate, len(pool))
+	for i, q := range pool {
+		cands[i] = spin.Candidate{ID: q.ID, Difficulty: q.Difficulty, Local: q.Local, Played: played[q.ID]}
+	}
+
 	seed := spin.NewSeed()
-	plan := spin.Plan(ids, diffs, rounds, seed)
+	chosen := spin.Choose(cands, rounds, seed)
+	chosenIDs := make([]string, len(chosen))
+	chosenDiffs := make([]string, len(chosen))
+	for i, c := range chosen {
+		chosenIDs[i], chosenDiffs[i] = c.ID, c.Difficulty
+	}
+	plan := spin.Plan(chosenIDs, chosenDiffs, rounds, seed)
 	questionIDs := make([]string, len(plan))
 	for i, p := range plan {
 		questionIDs[i] = p.QuestionID
 	}
-	sudden := s.pickSuddenDeath(ctx, ids, questionIDs, seed)
+
+	// A game is recorded as being from a region only if it was dealt some of that region's
+	// questions. A category with nothing written for the region gives a game of everyone's,
+	// and a lobby or a shared link that named the region over it would be saying something
+	// that is not so. (The player's own choice is not changed by this: it is kept for the
+	// next game, and the next category may well have some.)
+	dealt := ""
+	for _, c := range chosen {
+		if c.Local {
+			dealt = region
+			break
+		}
+	}
+	sudden := s.pickSuddenDeath(ctx, cands, questionIDs, seed, dealt)
 
 	// Retry on the rare share-code collision rather than failing the spin.
 	var code string
@@ -116,7 +181,9 @@ func (s *Server) spinGame(ctx context.Context, ownerID, categorySlug string, rou
 		Difficulty:  difficulty,
 		Seed:        seed,
 		QuestionIDs: questionIDs,
-		Config:      map[string]any{"plan": plan, "sudden": sudden},
+		// The region it was dealt for is kept so that a room opened from this game's share
+		// code, and a rematch in it, are dealt from the same pool.
+		Config: map[string]any{"plan": plan, "sudden": sudden, "region": dealt},
 	})
 	if err != nil {
 		return store.Game{}, store.Category{}, err
@@ -125,23 +192,26 @@ func (s *Server) spinGame(ctx context.Context, ownerID, categorySlug string, rou
 	return game, cat, nil
 }
 
-// pickSuddenDeath chooses the tie-breakers: questions from the same category that
-// are not already in the game, topped up from elsewhere in the bank if the
-// category is small. They come from the same approved bank as everything else.
-func (s *Server) pickSuddenDeath(ctx context.Context, pool, chosen []string, seed int64) []string {
-	var rest []string
-	for _, id := range pool {
-		if !slices.Contains(chosen, id) {
-			rest = append(rest, id)
+// pickSuddenDeath chooses the tie-breakers: questions from the same category that are
+// not already in the game, by the same rules as the game itself, topped up from elsewhere
+// in the bank if the category is small. They come from the same approved bank as
+// everything else, and from the same region.
+func (s *Server) pickSuddenDeath(ctx context.Context, pool []spin.Candidate, chosen []string, seed int64, region string) []string {
+	var rest []spin.Candidate
+	for _, c := range pool {
+		if !slices.Contains(chosen, c.ID) {
+			rest = append(rest, c)
 		}
 	}
-	rng := rand.New(rand.NewPCG(uint64(seed), 0x5EED))
-	rng.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
-	picked := rest[:min(len(rest), suddenDeathQuestions)]
+	// A different seed from the game's own, so the tie-breakers are not a function of it.
+	var picked []string
+	for _, c := range spin.Choose(rest, suddenDeathQuestions, seed^0x5EED) {
+		picked = append(picked, c.ID)
+	}
 
 	if need := suddenDeathQuestions - len(picked); need > 0 {
 		exclude := append(slices.Clone(chosen), picked...)
-		if more, err := s.store.RandomApprovedQuestionIDs(ctx, exclude, need); err == nil {
+		if more, err := s.store.RandomApprovedQuestionIDs(ctx, exclude, need, region); err == nil {
 			picked = append(slices.Clone(picked), more...)
 		}
 	}
@@ -153,7 +223,7 @@ func (s *Server) handleSpin(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	game, cat, err := s.spinGame(r.Context(), claimsFrom(r.Context()).UserID, req.Category, req.Rounds, req.Difficulty)
+	game, cat, err := s.spinGame(r.Context(), claimsFrom(r.Context()).UserID, req.Category, req.Rounds, req.Difficulty, req.Region)
 	if err != nil {
 		writeSpinError(w, err)
 		return
@@ -186,12 +256,15 @@ type slotView struct {
 }
 
 type gameView struct {
-	Code      string         `json:"code"`
-	Title     string         `json:"title"`
-	Category  store.Category `json:"category"`
-	Rounds    []roundView    `json:"rounds"`
-	Plays     int            `json:"plays"`
-	CreatedAt string         `json:"createdAt"`
+	Code     string         `json:"code"`
+	Title    string         `json:"title"`
+	Category store.Category `json:"category"`
+	// Region is the region the board was dealt for, as a country code, or "" for everyone,
+	// so a link can say where its questions are from before anyone plays it.
+	Region    string      `json:"region"`
+	Rounds    []roundView `json:"rounds"`
+	Plays     int         `json:"plays"`
+	CreatedAt string      `json:"createdAt"`
 }
 
 func (s *Server) handleGameByCode(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +282,7 @@ func (s *Server) handleGameByCode(w http.ResponseWriter, r *http.Request) {
 	plan := spin.Plan(game.QuestionIDs, difficultiesOf(questions, game.QuestionIDs), game.Rounds, game.Seed)
 
 	view := gameView{
-		Code: game.ShareCode, Title: game.Title, Category: cat,
+		Code: game.ShareCode, Title: game.Title, Category: cat, Region: s.gameRegion(r.Context(), game),
 		Plays: game.Plays, CreatedAt: game.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 	}
 	byID := map[string]store.Question{}

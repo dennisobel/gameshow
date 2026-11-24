@@ -45,10 +45,19 @@ export interface ApiRound {
   slots: ApiSlot[]
 }
 
+/** A region the game offers: questions written for one country, as a code like "KE".
+ *  Only regions with a game's worth of live questions are listed. */
+export interface ApiRegion {
+  code: string
+  questions: number
+}
+
 export interface ApiGame {
   code: string
   title: string
   category: ApiCategory
+  /** Where the board's questions are from, as a country code; blank for everyone. */
+  region: string
   rounds: ApiRound[]
   plays: number
   createdAt: string
@@ -60,6 +69,8 @@ export interface ApiRoomPeek {
   mode: 'live' | 'bot'
   status: 'open' | 'full' | 'playing' | 'finished'
   category: { slug: string; name: string }
+  /** Where the questions are from, as a country code; blank for everyone. */
+  region: string
   host: { name: string; avatar: number }
   rounds: number
 }

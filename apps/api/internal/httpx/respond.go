@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/dennisobel/gameshow/apps/api/internal/editorial"
 	"github.com/dennisobel/gameshow/apps/api/internal/store"
 )
 
@@ -16,6 +17,11 @@ type errorBody struct {
 	Error   string `json:"error"`
 	Message string `json:"message"`
 	Field   string `json:"field,omitempty"`
+	// Problems lists everything wrong with a submission, each tied to a field, so
+	// a form can mark them all at once instead of one per attempt.
+	Problems []editorial.Problem `json:"problems,omitempty"`
+	// ExistingID is the question that is in the way of a duplicate.
+	ExistingID string `json:"existingId,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -34,6 +40,18 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 func writeFieldError(w http.ResponseWriter, code, message, field string) {
 	writeJSON(w, http.StatusUnprocessableEntity, errorBody{Error: code, Message: message, Field: field})
+}
+
+// writeProblems refuses a submission and says everything that is wrong with it.
+func writeProblems(w http.ResponseWriter, problems []editorial.Problem) {
+	body := errorBody{Error: "invalid", Message: "Some of that needs fixing before it can be saved.", Problems: problems}
+	if len(problems) > 0 {
+		body.Field = problems[0].Field
+		if len(problems) == 1 {
+			body.Message = problems[0].Message
+		}
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, body)
 }
 
 // writeStoreError maps data-layer sentinels onto status codes so handlers do

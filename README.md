@@ -1,9 +1,9 @@
 # On The Board
 
 A two-player game show, hosted by an AI character called Nova. Players race to
-pick the most popular answers on a hidden board. The questions are written, survey-tested and
-scored by an AI pipeline, then banked by category so a player can spin a fresh
-game and share it with a friend.
+pick the most popular answers on a hidden board. The questions are written by people in
+a back office, or drafted by an AI pipeline that survey-tests and scores them, and are
+banked by category so a player can spin a fresh game and share it with a friend.
 
 The board is a *survey*, not a quiz: an answer is worth as many points as there
 were people (out of 100) who gave it. Be clear about whose answers those are: the
@@ -11,6 +11,8 @@ hand-written starter bank holds a person's estimates, and the AI-written questio
 hold a *simulated* panel's — a model's idea of what people say, not a poll. Real
 play data is what corrects both (see "Known limitations").
 
+- **[docs/BACKOFFICE.md](docs/BACKOFFICE.md)** — where the questions are written: a
+  guide for the editor, and how it works for whoever looks after it.
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — the design and the reasons
   behind it.
 - **[docs/PLAN.md](docs/PLAN.md)** — the build plan this was delivered against.
@@ -33,6 +35,7 @@ make up                  # or: docker compose up -d --build
 | | |
 | --- | --- |
 | Game | <http://localhost:8088> |
+| Back office | <http://localhost:8088/admin/> (needs an account: `make editor`, below) |
 | API | <http://localhost:8090/healthz> |
 | Generation service | <http://localhost:8000/docs> |
 
@@ -46,9 +49,20 @@ deletes the data.
 
 **Starting clean.** Everything a player creates (accounts, games, matches, the
 leaderboard) lives in Postgres alongside the question bank. `make reset-players
-CONFIRM=yes` deletes all of the former and keeps the latter, the AI generation
-history and the paid-for host voice. Do it after testing and before inviting
-anyone, so the leaderboard starts empty.
+CONFIRM=yes` deletes all of the former and keeps the latter, the editors' accounts,
+the AI generation history and the paid-for host voice, and sets every question's
+"times asked" back to zero. Do it after testing and before inviting anyone, so the
+leaderboard starts empty.
+
+**Getting into the back office.** Nobody can sign up as an editor; the account is made
+on the machine that runs the stack:
+
+```bash
+make editor EMAIL=pat@example.com NAME="Pat Owner" ARGS=--generate
+```
+
+That prints a strong password once. Pass it on, and they change it under Account the
+first time they sign in. See [docs/BACKOFFICE.md](docs/BACKOFFICE.md).
 
 Ports are set in `.env`. The defaults avoid the Windows reserved ranges and a
 few common local services; change them there if any clash.
@@ -76,6 +90,14 @@ cd apps/ai  && DATABASE_URL="postgres://ontheboard:ontheboard@localhost:15432/on
 # from the repository root; the page and the API are on different ports in dev,
 # so it needs the API's address (or copy apps/web/.env.example to .env.local)
 VITE_API_URL=http://localhost:8090 npm run dev
+
+# or let Vite play nginx's part and proxy /v1 (game sockets included) to the API,
+# so the page and the API are one origin, as they are in Docker
+API_PROXY=http://localhost:8090 npm run dev
+
+# the back office, at http://localhost:5175/admin/ (it proxies /v1 to localhost:8090
+# unless API_PROXY says otherwise); sign in with an account from `make editor`
+npm run dev:admin
 ```
 
 ---
@@ -110,6 +132,14 @@ its WebSockets and the voice all work. Browsers disable the clipboard API on suc
 pages, so the copy and invite buttons fall back to an older method and, failing that,
 show the code or link to read out. For HTTPS, terminate TLS in a reverse proxy and
 point it at the web port.
+
+**The back office** is on the same port, at `/admin/`, so there is still only one
+number to keep free. **Over plain HTTP its sign-in is not encrypted**: the password
+crosses the network as written. That is a risk worth taking for a first look at a private
+address, and not for the product owner signing in from anywhere else. Put HTTPS in
+front of it before real use; the sign-in page warns while it is not. Create the editor's
+account on the server with `./scripts/make-editor.sh` (or `make editor` where `make`
+is installed).
 
 **Backups.** The data is in two Docker volumes, `ontheboard_postgres-data` and
 `ontheboard_qdrant-data`. A dump of the database:
@@ -171,6 +201,16 @@ question, or leave.
 **Rematch** needs both players to ask, and deals a fresh board from the same
 category.
 
+**Where the questions are from.** Once the editor has written enough questions for a
+country (five live ones), the screen where you start a game offers a **Questions from**
+choice: Global, or that country. Choose Kenya and at least half your rounds (three of
+five) are Kenyan questions, the rest for everyone; a phone set to English (Kenya)
+starts on Kenya, and the choice is remembered. A friend who joins plays the host's
+choice, and the lobby says whose it was. Nobody is asked a country's questions unless
+they chose that country. Whatever the region, a game steers away from questions **you**
+have already played, and only repeats one once you have played everything it has to
+offer in that category.
+
 **Playing across cities.** Two people on the same machine or network need nothing
 more than `http://<your-address>:8088`. To play someone elsewhere the game has to
 be reachable from the internet. For a quick test, `make tunnel` opens a temporary
@@ -207,6 +247,21 @@ line costs credits the first time and nothing after that, for every player. A da
 character cap (`VOICE_DAILY_CHARS`, default 2500) stops one session spending a plan;
 when it is used up, or the voice is unavailable for any reason, the browser's own
 voice takes over without interrupting the game. See `.env.example`.
+
+---
+
+## Writing questions
+
+The product owner curates the questions in the **back office** (`/admin/`): writing
+them, grading answers by their share of a survey of 100, filing them by category and
+by country, and seeing at a glance how often each has been asked and which have never
+been met. It replaces relying on the AI for the questions; the AI still hosts and
+asks them. The AI's drafts, if you run the pipeline below, arrive in the same place,
+marked as such, for a person to edit and approve.
+
+Questions live in Postgres, and the game draws only on the **live** ones. A question
+written for one country is asked only of players who chose that country. Everything
+about using it, and how it works, is in **[docs/BACKOFFICE.md](docs/BACKOFFICE.md)**.
 
 ---
 
@@ -301,9 +356,15 @@ for exactly this.
 ```bash
 make test        # all three suites
 make test-api    # Go: the match engine, rooms over WebSockets, spin, auth, voice
+make test-api-db # the same, plus the tests that need Postgres (make db first)
 make test-ai     # Python: the whole generation graph, offline
-make test-web    # typecheck + production build
+make test-web    # typecheck, production build and the front-end rule tests
 ```
+
+`make test-api` skips the Go tests that need a real Postgres (the back office's
+questions, counts and sign-in, how games are drawn, the seed). **Run `make test-api-db`
+before trusting a change to anything that touches the database**: a green `test-api`
+does not run them.
 
 The Go suite is the one that guards the multiplayer promises:
 
@@ -340,7 +401,7 @@ back with them.
 
 ## Layout
 
-This is a monorepo: three apps, one set of docs, one place to run all of it from.
+This is a monorepo: four apps, one set of docs, one place to run all of it from.
 
 ```
 apps/
@@ -348,12 +409,16 @@ apps/
     src/api/          typed API client, session handling
     src/game/         what the screens draw from, the live connection, host script
     src/screens/      one file per screen
-    Dockerfile        the nginx image; builds from the repository root
+    Dockerfile        the nginx image (serves the game and the back office); builds
+                      from the repository root
+  backoffice/       where the questions are written: React SPA served under /admin/
   api/              Go service: accounts, rooms, the live match, the host's voice
     internal/live     the match: engine (pure rules), rooms, WebSocket protocol
     internal/voice    ElevenLabs, cache, daily budget
-    internal/spin     deterministic spin + share codes
+    internal/spin     deterministic spin, what a game asks (mix, no repeats), share codes
+    internal/editorial what makes a question valid; shared with the back office's form
     internal/store/   SQL and migrations
+    internal/testdb   a throwaway Postgres database for each test
   ai/               Python service: FastAPI + LangGraph question pipeline
     app/graph/        plan, write, gate, novelty, panel, cluster, board, judge
     app/prompts/      versioned prompt files, kept out of the code
@@ -371,9 +436,10 @@ Each app keeps the toolchain native to its language, and the root ties them
 together:
 
 - **JavaScript** is an npm workspace. Run `npm install` once at the root; there is a
-  single `package-lock.json`, and `npm run dev`, `build` and `typecheck` at the root
-  run the web app's scripts. A second JavaScript app or shared package would go under
-  `apps/` or `packages/` and be picked up automatically.
+  single `package-lock.json`. `npm run dev` runs the game and `npm run dev:admin` the
+  back office; `build`, `typecheck` and `test` at the root run every app's. A further
+  JavaScript app or shared package would go under `apps/` or `packages/` and be picked
+  up automatically.
 - **Go** is the module in `apps/api` (`github.com/dennisobel/gameshow/apps/api`).
 - **Python** is the `uv` project in `apps/ai` (`pyproject.toml` and `uv.lock`).
 - **Docker.** The API and AI images build from their own folders. The web image
@@ -440,6 +506,18 @@ reason they live in one repository: a change to one is reviewed beside the other
   character-n-gram projection, which catches rephrasing but not synonymy, and it
   needs no key or model download. `DenseEncoder` in `apps/ai/app/retrieval/embed.py`
   is the seam for a neural encoder.
+- **The back office over plain HTTP.** Its sign-in sends the password unencrypted
+  when the site is served from a bare IP. Fine for a first look on a private
+  address; put HTTPS in front before anyone signs in from elsewhere. See
+  [docs/BACKOFFICE.md](docs/BACKOFFICE.md) for its other limits (no scheduling, CSV or
+  edit history; editors and admins can do the same things).
+- **"Not asked twice" is per browser, and counts finished rounds.** A guest is one
+  browser, so someone who clears their data starts with no history; a round that was
+  never finished is not counted as played; and the friend who joins a live game is not
+  considered when its board is dealt, because the board exists before they arrive.
+- **Human-written questions reach the AI's similarity check only after a reindex**
+  (`docker compose exec ai python -m app.cli reindex`), so until then the pipeline can
+  write something close to one of the editor's.
 - **Refresh tokens are returned in the response body** as well as set as an
   HttpOnly cookie, so that a cross-origin `npm run dev` still works. Deployed
   behind the bundled nginx the app is same-origin and the cookie is the one that

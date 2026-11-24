@@ -24,13 +24,15 @@ type clientMsg struct {
 
 // RoomInfo is the part of the picture that belongs to the room, not the match.
 type RoomInfo struct {
-	Code       string       `json:"code"`
-	Mode       string       `json:"mode"` // live | bot
-	Me         int          `json:"me"`   // which seat this phone holds: 0 created the room
-	Category   CategoryInfo `json:"category"`
-	ShareCode  string       `json:"shareCode"`
-	Rounds     int          `json:"rounds"`
-	Difficulty string       `json:"difficulty"`
+	Code     string       `json:"code"`
+	Mode     string       `json:"mode"` // live | bot
+	Me       int          `json:"me"`   // which seat this phone holds: 0 created the room
+	Category CategoryInfo `json:"category"`
+	// Region is where the questions are from, as a country code, or "" for everyone.
+	Region     string `json:"region"`
+	ShareCode  string `json:"shareCode"`
+	Rounds     int    `json:"rounds"`
+	Difficulty string `json:"difficulty"`
 }
 
 type CategoryInfo struct {

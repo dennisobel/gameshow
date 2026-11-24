@@ -188,27 +188,45 @@ type RoundResult struct {
 // CloseRound records the outcome and the running scores in one transaction, so
 // a dropped connection mid-round cannot leave the scoreboard disagreeing with
 // the round history.
+//
+// It is also where a question is counted as asked: a round was played with it.
+// The count is made only when the round is new. A second write for the same
+// round (a retry) updates the result and leaves the counters alone, so the
+// figures the back office shows cannot be inflated by one.
 func (s *Store) CloseRound(ctx context.Context, r RoundResult) error {
 	return translate(s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			INSERT INTO match_rounds (match_id, round_no, question_id, winner, points, stolen)
 			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (match_id, round_no) DO UPDATE
-			   SET winner = EXCLUDED.winner, points = EXCLUDED.points, stolen = EXCLUDED.stolen`,
-			r.MatchID, r.RoundNo, r.QuestionID, r.Winner, r.Points, r.Stolen); err != nil {
+			ON CONFLICT (match_id, round_no) DO NOTHING`,
+			r.MatchID, r.RoundNo, r.QuestionID, r.Winner, r.Points, r.Stolen)
+		if err != nil {
 			return err
+		}
+		fresh := tag.RowsAffected() == 1
+		if !fresh {
+			if _, err := tx.Exec(ctx, `
+				UPDATE match_rounds SET winner = $3, points = $4, stolen = $5
+				 WHERE match_id = $1 AND round_no = $2`,
+				r.MatchID, r.RoundNo, r.Winner, r.Points, r.Stolen); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE matches SET p1_score = $2, p2_score = $3 WHERE id = $1`,
 			r.MatchID, r.P1Score, r.P2Score); err != nil {
 			return err
 		}
-		if r.Winner != nil {
-			_, err := tx.Exec(ctx,
-				`UPDATE questions SET times_solved = times_solved + 1 WHERE id = $1`, r.QuestionID)
-			return err
+		if !fresh {
+			return nil
 		}
-		return nil
+		_, err = tx.Exec(ctx, `
+			UPDATE questions
+			   SET times_asked   = times_asked + 1,
+			       last_asked_at = now(),
+			       times_solved  = times_solved + CASE WHEN $2 THEN 1 ELSE 0 END
+			 WHERE id = $1`, r.QuestionID, r.Winner != nil)
+		return err
 	}))
 }
 

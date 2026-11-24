@@ -6,6 +6,7 @@ import { LiveBadge, ScreenShell, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
 import { unlockAudio } from '@/lib/sound'
 import { CategoryStrip } from '@/components/CategoryStrip'
+import { regionName } from '@/game/region'
 
 export function Wordmark({ size = 'lg' }: { size?: 'lg' | 'sm' }) {
   const big = size === 'lg'
@@ -62,7 +63,14 @@ export function Home() {
         {sharedGame ? (
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-gold/40 bg-stage-800/70 px-3 py-2.5 text-sm font-semibold text-ink-soft">
             <span>
-              A friend shared a <span className="text-ink">{sharedGame.title}</span> board. You will play the same questions.
+              A friend shared a <span className="text-ink">{sharedGame.title}</span> board
+              {sharedGame.region && (
+                <>
+                  {' '}
+                  with questions from <span className="text-ink">{regionName(sharedGame.region)}</span>
+                </>
+              )}
+              . You will play the same questions.
             </span>
             <button type="button" onClick={clearShared} className="shrink-0 rounded-full bg-stage-700 px-3 py-1 font-display text-sm font-bold uppercase tracking-wider text-ink">
               Not now

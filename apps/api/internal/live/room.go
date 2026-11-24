@@ -39,6 +39,9 @@ type GameInfo struct {
 	ShareCode string
 	Category  CategoryInfo
 	Rounds    int
+	// Region is the region the host chose to be asked questions from, as a country code,
+	// or "" if the game was dealt from questions written for everyone.
+	Region string
 }
 
 // Spinner makes a fresh deck from the same category, for a rematch.
@@ -121,8 +124,11 @@ type PublicRoom struct {
 	Mode     string       `json:"mode"`
 	Status   string       `json:"status"` // open | full | playing | finished
 	Category CategoryInfo `json:"category"`
-	Host     PlayerInfo   `json:"host"`
-	Rounds   int          `json:"rounds"`
+	// Region is where the questions are from ("" for everyone), so a friend can see what
+	// they are joining before they do.
+	Region string     `json:"region"`
+	Host   PlayerInfo `json:"host"`
+	Rounds int        `json:"rounds"`
 }
 
 func (r *Room) Code() string { return r.code }
@@ -140,14 +146,14 @@ func (r *Room) Public() PublicRoom {
 		status = "full"
 	}
 	return PublicRoom{
-		Code: r.code, Mode: r.mode, Status: status, Category: r.game.Category,
+		Code: r.code, Mode: r.mode, Status: status, Category: r.game.Category, Region: r.game.Region,
 		Host: r.eng.players[0].PlayerInfo, Rounds: r.eng.Rounds(),
 	}
 }
 
 func (r *Room) roomInfo(seat int) RoomInfo {
 	return RoomInfo{
-		Code: r.code, Mode: r.mode, Me: seat, Category: r.game.Category,
+		Code: r.code, Mode: r.mode, Me: seat, Category: r.game.Category, Region: r.game.Region,
 		ShareCode: r.game.ShareCode, Rounds: r.eng.Rounds(), Difficulty: r.difficulty,
 	}
 }

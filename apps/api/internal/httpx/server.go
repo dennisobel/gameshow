@@ -82,6 +82,7 @@ func (s *Server) routes() {
 	m.Handle("GET /v1/me/games", s.authed(http.HandlerFunc(s.handleMyGames)))
 
 	m.HandleFunc("GET /v1/categories", s.handleCategories)
+	m.HandleFunc("GET /v1/regions", s.handleRegions)
 
 	// Spin and play.
 	m.Handle("POST /v1/games", s.authed(http.HandlerFunc(s.handleSpin)))
@@ -106,6 +107,24 @@ func (s *Server) routes() {
 	m.Handle("POST /v1/admin/review/{id}", s.requireRole("editor", "admin")(http.HandlerFunc(s.handleReviewDecision)))
 	m.Handle("POST /v1/admin/generate", s.requireRole("editor", "admin")(http.HandlerFunc(s.handleGenerate)))
 	m.Handle("GET /v1/admin/generations", s.requireRole("editor", "admin")(http.HandlerFunc(s.handleGenerations)))
+
+	// The back office (docs/BACKOFFICE.md). The literal paths ("similar", "bulk",
+	// "order") are matched ahead of the wildcards beside them.
+	m.Handle("GET /v1/admin/overview", s.staff(s.handleAdminOverview))
+	m.Handle("GET /v1/admin/regions", s.staff(s.handleAdminRegions))
+	m.Handle("GET /v1/admin/questions", s.staff(s.handleAdminQuestions))
+	m.Handle("POST /v1/admin/questions", s.staff(s.handleAdminCreateQuestion))
+	m.Handle("GET /v1/admin/questions/similar", s.staff(s.handleAdminSimilar))
+	m.Handle("POST /v1/admin/questions/bulk", s.staff(s.handleAdminBulk))
+	m.Handle("GET /v1/admin/questions/{id}", s.staff(s.handleAdminQuestion))
+	m.Handle("PUT /v1/admin/questions/{id}", s.staff(s.handleAdminUpdateQuestion))
+	m.Handle("GET /v1/admin/categories", s.staff(s.handleAdminCategories))
+	m.Handle("POST /v1/admin/categories", s.staff(s.handleAdminCreateCategory))
+	m.Handle("PUT /v1/admin/categories/order", s.staff(s.handleAdminCategoryOrder))
+	m.Handle("PATCH /v1/admin/categories/{slug}", s.staff(s.handleAdminUpdateCategory))
+
+	// Anyone with a password can change it; guests have none.
+	m.Handle("POST /v1/me/password", s.rateLimit(10, time.Minute)(s.authed(http.HandlerFunc(s.handleChangePassword))))
 }
 
 // Handler wraps the router in the middleware every request needs.
@@ -141,7 +160,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			h.Set("Access-Control-Allow-Origin", origin)
 			h.Set("Access-Control-Allow-Credentials", "true")
 			h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Max-Age", "600")
 			h.Add("Vary", "Origin")
 		}
