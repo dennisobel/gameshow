@@ -137,7 +137,7 @@ point it at the web port.
 number to keep free. **Over plain HTTP its sign-in is not encrypted**: the password
 crosses the network as written. That is a risk worth taking for a first look at a private
 address, and not for the product owner signing in from anywhere else. Put HTTPS in
-front of it before real use; the sign-in page warns while it is not. Create the editor's
+front of it before real use. Create the editor's
 account on the server with `./scripts/make-editor.sh` (or `make editor` where `make`
 is installed).
 

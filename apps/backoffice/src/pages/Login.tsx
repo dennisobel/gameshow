@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { EyeIcon, EyeSlashIcon, LockKeyIcon, ShieldWarningIcon, SignOutIcon } from '@phosphor-icons/react'
+import { EyeIcon, EyeSlashIcon, LockKeyIcon, SignOutIcon } from '@phosphor-icons/react'
 import { ApiError } from '@/api/types'
 import { useAuth } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/hooks'
@@ -7,14 +7,6 @@ import { Brand } from '@/components/Shell'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/form'
 import { Callout, Spinner } from '@/components/ui/feedback'
-
-/** Signing in over plain http sends the password where anyone on the way can read it. A
- *  page served from this machine is the one exception: nothing leaves it. */
-function isInsecure() {
-  const h = window.location.hostname
-  const local = h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.localhost')
-  return window.location.protocol === 'http:' && !local
-}
 
 function Stage({ children }: { children: ReactNode }) {
   return (
@@ -63,11 +55,6 @@ export function Login({ notice }: { notice?: string }) {
         {notice && !error && (
           <Callout tone="info" className="mt-4">
             {notice}
-          </Callout>
-        )}
-        {isInsecure() && (
-          <Callout tone="warning" icon={<ShieldWarningIcon size={20} weight="fill" className="text-warning" aria-hidden="true" />} title="This connection is not encrypted" className="mt-4">
-            Anyone on the network between you and the server could read your password. Ask whoever runs the server to put the back office behind HTTPS.
           </Callout>
         )}
 

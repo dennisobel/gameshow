@@ -155,7 +155,7 @@ Content-Security-Policy (`apps/web/nginx.conf`), and is built by `apps/web/Docke
 beside the game. `/admin` redirects to `/admin/` on the same port.
 
 > **Use HTTPS.** Served from a bare IP, the sign-in travels unencrypted, and so does
-> everything else. The sign-in page warns when it is not on HTTPS. Put a TLS-terminating
+> everything else. Put a TLS-terminating
 > proxy in front before the product owner signs in from anywhere that is not trusted.
 
 ### Endpoints
