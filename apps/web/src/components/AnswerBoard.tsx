@@ -80,12 +80,12 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
         : 'border-gold/25 shadow-[0_18px_50px_-20px_rgba(255,201,64,0.45)]'
 
   return (
-    <section aria-label="Answer board" className={cn('relative rounded-[26px] border bg-stage-950/75 p-2', rim, className)}>
+    <section aria-label="Answer board" className={cn('relative rounded-[26px] border bg-stage-950/75 p-2 roomy:rounded-[30px] roomy:p-3', rim, className)}>
       <div
         className="pointer-events-none absolute inset-x-8 -top-px h-px bg-linear-to-r from-transparent via-gold/70 to-transparent"
         aria-hidden="true"
       />
-      <ol className="flex flex-col gap-1.5">
+      <ol className="flex flex-col gap-1.5 roomy:gap-2">
         {tiles.map((tile, i) => {
           const answer = question.answers[i]
           const flipped = tile.kind !== 'hidden'
@@ -97,7 +97,7 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
           const label = by ? chip(tile.kind, by.name) : null
 
           return (
-            <li key={i} className={cn('perspective relative', compact ? 'h-11 [@media(max-height:700px)]:h-10 [@media(min-height:800px)]:h-12' : 'h-12')}>
+            <li key={i} className={cn('perspective relative', compact ? 'h-11 [@media(max-height:700px)]:h-10 [@media(min-height:800px)]:h-12 roomy:h-14 big:h-16' : 'h-12 roomy:h-14 big:h-16')}>
               <span className="sr-only">
                 Answer {i + 1}: {describe(tile, answer.text, players)}
               </span>
@@ -109,11 +109,11 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
               >
                 {/* hidden face */}
                 <div className="backface-hidden absolute inset-0 flex items-center gap-2.5 rounded-2xl border border-white/8 bg-stage-800 px-2 shadow-[inset_0_-3px_0_rgba(0,0,0,0.35)]">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-full border-2 border-gold/60 bg-stage-950 font-display text-base font-extrabold text-gold">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full border-2 border-gold/60 bg-stage-950 font-display text-base font-extrabold text-gold roomy:size-10 roomy:text-lg">
                     {pad(i + 1)}
                   </span>
                   <span className="tile-static h-4 flex-1 rounded-full" />
-                  <span className="w-9 text-center font-display text-lg font-extrabold text-stage-500">??</span>
+                  <span className="w-9 text-center font-display text-lg font-extrabold text-stage-500 roomy:w-14 roomy:text-xl">??</span>
                 </div>
 
                 {/* revealed face */}
@@ -125,18 +125,18 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
                 >
                   <span
                     className={cn(
-                      'grid size-8 shrink-0 place-items-center rounded-full font-display text-base font-extrabold',
+                      'grid size-8 shrink-0 place-items-center rounded-full font-display text-base font-extrabold roomy:size-10 roomy:text-lg',
                       scored || tile.kind === 'held' ? 'bg-stage-950 text-gold' : 'bg-stage-900/70 text-ink-muted',
                     )}
                   >
                     {pad(i + 1)}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-display text-[1.35rem] font-extrabold uppercase leading-none tracking-wide">
+                  <span className="min-w-0 flex-1 truncate font-display text-[1.35rem] font-extrabold uppercase leading-none tracking-wide roomy:text-[1.7rem] big:text-[2rem]">
                     {answer.text}
                   </span>
                   {label && (
                     <span
-                      className="max-w-[45%] shrink-0 truncate rounded-full bg-stage-950 px-2 py-0.5 font-display text-[0.7rem] font-extrabold uppercase tracking-wider"
+                      className="max-w-[45%] shrink-0 truncate rounded-full bg-stage-950 px-2 py-0.5 font-display text-[0.7rem] roomy:px-2.5 roomy:text-xs font-extrabold uppercase tracking-wider"
                       style={{ color: byColor }}
                     >
                       {label}
@@ -144,7 +144,7 @@ export function AnswerBoard({ question, tiles, players, theme = 'default', compa
                   )}
                   <span
                     className={cn(
-                      'grid h-8 min-w-11 shrink-0 place-items-center rounded-xl px-1.5 font-display text-xl font-extrabold tabular',
+                      'grid h-8 min-w-11 shrink-0 place-items-center rounded-xl px-1.5 font-display text-xl font-extrabold tabular roomy:h-10 roomy:min-w-14 roomy:text-2xl big:h-11 big:min-w-16 big:text-[1.75rem]',
                       scored
                         ? 'bg-stage-950 text-gold'
                         : tile.kind === 'held'

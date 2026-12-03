@@ -8,7 +8,7 @@ import { SHOW_NAME } from '@/game/questions'
 import { regionName } from '@/game/region'
 import { HostBlock } from '@/components/Host'
 import { PlayerAvatar } from '@/components/PlayerAvatar'
-import { Dots, ScreenShell, TopBar } from '@/components/Stage'
+import { Column, Dots, ScreenShell, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
 import { copyText, isDismissal } from '@/lib/clipboard'
@@ -145,7 +145,11 @@ export function Lobby() {
         onBack={leaveRoom}
         title={<span className="font-display text-xl font-extrabold uppercase tracking-[0.2em]">{computer ? 'Get ready' : 'Game lobby'}</span>}
       />
-      <div className="scrollbar-none -mx-4 flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-2">
+      {/* One column on a phone or tablet, with Start kept in reach below it. On a laptop the
+          players and the invite sit on the left and the game settings and Start on the right. */}
+      <Column size="wide" className="flex flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-8">
+      <div className="scrollbar-none -mx-4 flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:flex-none lg:grid-cols-2 lg:items-start lg:gap-8 lg:overflow-visible lg:px-0">
+        <div className="flex flex-col gap-3">
         <HostBlock avatar={64} size="sm" className="mt-1" />
 
         <section aria-label="Players" className="relative rounded-3xl border border-white/10 bg-stage-800/60 p-4">
@@ -206,7 +210,9 @@ export function Lobby() {
             </div>
           </section>
         )}
+        </div>
 
+        <div className="flex flex-col gap-3">
         <section aria-labelledby="settings-h" className="rounded-3xl border border-white/10 bg-stage-800/60 px-4 pb-3 pt-3">
           <h2 id="settings-h" className="mb-1 font-display text-lg font-extrabold uppercase tracking-[0.2em] text-ink-soft">
             Game settings
@@ -246,7 +252,7 @@ export function Lobby() {
               />
             </>
           )}
-          <p className="mb-1.5 mt-3 text-sm font-bold text-ink-muted">Host personality (on your phone)</p>
+          <p className="mb-1.5 mt-3 text-sm font-bold text-ink-muted">Host personality (just for you)</p>
           <Segmented
             label="Host personality"
             value={settings.personality}
@@ -254,9 +260,10 @@ export function Lobby() {
             options={PERSONALITIES.map((p) => ({ value: p.id, label: p.label }))}
           />
         </section>
+        </div>
       </div>
 
-      <Button size="xl" block className={cn('mt-3', everyoneHere && !starting && 'animate-glow')} disabled={!everyoneHere || starting} onClick={start}>
+      <Button size="xl" block className={cn('mt-3 lg:ml-auto lg:mt-6 lg:w-[calc(50%-1rem)]', everyoneHere && !starting && 'animate-glow')} disabled={!everyoneHere || starting} onClick={start}>
         {starting ? (
           <>Starting…</>
         ) : !seated ? (
@@ -269,7 +276,8 @@ export function Lobby() {
           </>
         )}
       </Button>
-      {!computer && everyoneHere && !starting && <p className="mt-1.5 text-center text-xs font-semibold text-ink-muted">Either of you can start. It begins on both phones at once.</p>}
+      {!computer && everyoneHere && !starting && <p className="mt-1.5 text-center text-xs font-semibold text-ink-muted lg:ml-auto lg:w-[calc(50%-1rem)]">Either of you can start. It begins for both of you at once.</p>}
+      </Column>
     </ScreenShell>
   )
 }

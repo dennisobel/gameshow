@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 
 // Chunky "arcade" buttons: a solid lip underneath that compresses on press.
 export const buttonVariants = cva(
-  'relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap font-display font-extrabold uppercase tracking-wide transition-[transform,box-shadow,filter,opacity] duration-150 ease-out active:translate-y-[3px] disabled:pointer-events-none disabled:opacity-45',
+  'relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap font-display [&_svg]:shrink-0 font-extrabold uppercase tracking-wide transition-[transform,box-shadow,filter,opacity] duration-150 ease-out active:translate-y-[3px] disabled:pointer-events-none disabled:opacity-45',
   {
     variants: {
       variant: {

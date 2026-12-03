@@ -4,7 +4,7 @@ import { useGame } from '@/game/GameContext'
 import { regionName } from '@/game/region'
 import type { ApiRoomPeek } from '@/api/types'
 import { HostBlock } from '@/components/Host'
-import { Dots, ScreenShell, TopBar } from '@/components/Stage'
+import { Column, Dots, LAPTOP_PANEL, ScreenShell, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
 import { ProfileFields } from '@/screens/Setup'
 import { cn } from '@/lib/utils'
@@ -96,10 +96,15 @@ export function JoinGame() {
   return (
     <ScreenShell>
       <TopBar onBack={() => act({ type: 'NAV', screen: 'home' })} title={<span className="font-display text-xl font-extrabold uppercase tracking-[0.2em]">Join game</span>} />
-      <HostBlock avatar={56} size="sm" className="mt-1" />
+      <Column size="wide" className="md:max-w-xl lg:max-w-3xl">
+        <HostBlock avatar={56} size="sm" className="mt-1" />
+      </Column>
+      {/* One column on a phone or tablet. On a laptop the code and who you are sit side by
+          side, and the button sits under the second, as on the screens for starting a game. */}
       <form onSubmit={submit} className="flex flex-1 flex-col" noValidate>
-        <div className="scrollbar-none -mx-4 flex flex-1 flex-col items-center gap-4 overflow-y-auto px-4 pb-2 pt-3">
-          <div className="flex flex-col items-center gap-2">
+        <Column size="wide" className="flex flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-10">
+        <div className="scrollbar-none -mx-4 flex flex-1 flex-col items-center gap-4 overflow-y-auto px-4 pb-2 pt-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:flex-none lg:grid-cols-2 lg:items-stretch lg:gap-8 lg:overflow-visible lg:px-0 lg:pt-6">
+          <div className={cn("flex w-full flex-col items-center justify-center gap-2", LAPTOP_PANEL)}>
             <label htmlFor={id} className="font-display text-sm font-bold uppercase tracking-[0.3em] text-ink-muted">
               Room code
             </label>
@@ -120,9 +125,11 @@ export function JoinGame() {
               {hint}
             </p>
           </div>
-          <ProfileFields name={name} avatar={avatar} onName={setName} onAvatar={setAvatar} />
+          <section aria-label="Who you are" className={cn("flex w-full flex-col items-center gap-4", LAPTOP_PANEL)}>
+            <ProfileFields name={name} avatar={avatar} onName={setName} onAvatar={setAvatar} />
+          </section>
         </div>
-        <Button type="submit" size="xl" block className="mt-3" disabled={busy || (lookup.state === 'found' && !joinable)}>
+        <Button type="submit" size="xl" block className="mt-3 lg:ml-auto lg:mt-6 lg:w-[calc(50%-1rem)]" disabled={busy || (lookup.state === 'found' && !joinable)}>
           {busy ? (
             'Joining…'
           ) : (
@@ -131,6 +138,7 @@ export function JoinGame() {
             </>
           )}
         </Button>
+        </Column>
       </form>
     </ScreenShell>
   )

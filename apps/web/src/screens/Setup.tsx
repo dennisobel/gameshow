@@ -7,7 +7,7 @@ import { HostBlock } from '@/components/Host'
 import { AVATAR_NAMES, PlayerAvatar } from '@/components/PlayerAvatar'
 import { RegionPicker } from '@/components/RegionPicker'
 import { regionName } from '@/game/region'
-import { ScreenShell, TopBar } from '@/components/Stage'
+import { Column, LAPTOP_PANEL, ScreenShell, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -122,14 +122,25 @@ function PlayerSetup({ mode }: { mode: 'live' | 'bot' }) {
         onBack={() => act({ type: 'NAV', screen: 'home' })}
         title={<span className="font-display text-xl font-extrabold uppercase tracking-[0.2em]">{live ? 'Play a friend' : 'Play the computer'}</span>}
       />
-      <HostBlock avatar={56} size="sm" className="mt-1" />
+      <Column size="wide" className="md:max-w-xl lg:max-w-3xl">
+        <HostBlock avatar={56} size="sm" className="mt-1" />
+      </Column>
 
+      {/* One column on a phone or tablet (the button stays in reach at the bottom while the
+          form scrolls). On a laptop, who you are and what you will play sit side by side,
+          and the button sits under the game's options. */}
       <form onSubmit={submit} className="flex flex-1 flex-col" noValidate>
-        <motion.div initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="scrollbar-none -mx-4 flex flex-1 flex-col items-center gap-4 overflow-y-auto px-4 pb-2 pt-3">
-          <div className="text-center">
+        <Column size="wide" className="flex flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-10">
+        <motion.div
+          initial={{ y: 16, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          className="scrollbar-none -mx-4 flex flex-1 flex-col items-center gap-4 overflow-y-auto px-4 pb-2 pt-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:flex-none lg:grid-cols-2 lg:items-stretch lg:gap-8 lg:overflow-visible lg:px-0 lg:pt-6"
+        >
+          <section aria-label="Who's playing" className={cn('flex w-full flex-col items-center gap-4', LAPTOP_PANEL)}>
             <p className="font-display text-sm font-bold uppercase tracking-[0.3em] text-ink-muted">Who's playing?</p>
-          </div>
-          <ProfileFields name={name} avatar={avatar} onName={setName} onAvatar={setAvatar} error={error} />
+            <ProfileFields name={name} avatar={avatar} onName={setName} onAvatar={setAvatar} error={error} />
+          </section>
+          <section aria-label="The game" className={cn('flex w-full flex-col gap-4 lg:gap-6', LAPTOP_PANEL)}>
           {sharedGame ? (
             <p className="w-full rounded-2xl border border-gold/40 bg-stage-800/70 px-3 py-2.5 text-sm font-semibold text-ink-soft">
               Playing the same <span className="text-ink">{sharedGame.title}</span> board a friend shared.
@@ -146,9 +157,10 @@ function PlayerSetup({ mode }: { mode: 'live' | 'bot' }) {
               <RegionPicker className="w-full" />
             </>
           )}
+          </section>
         </motion.div>
 
-        <Button type="submit" size="xl" block className="mt-3" disabled={busy || !ready}>
+        <Button type="submit" size="xl" block className="mt-3 lg:ml-auto lg:mt-6 lg:w-[calc(50%-1rem)]" disabled={busy || !ready}>
           {busy ? (
             'Setting up the studio…'
           ) : live ? (
@@ -161,6 +173,7 @@ function PlayerSetup({ mode }: { mode: 'live' | 'bot' }) {
             </>
           )}
         </Button>
+        </Column>
       </form>
     </ScreenShell>
   )

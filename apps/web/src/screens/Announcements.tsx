@@ -6,6 +6,7 @@ import { HostAvatar } from '@/components/HostAvatar'
 import { HostCaption } from '@/components/Host'
 import { PlayerAvatar } from '@/components/PlayerAvatar'
 import { Dots, Marquee, ScreenShell, TopBar } from '@/components/Stage'
+import { useSized } from '@/lib/hooks'
 
 const beat = (i: number) => ({
   initial: { y: 28, opacity: 0, scale: 0.9 },
@@ -16,6 +17,7 @@ const beat = (i: number) => ({
 /** Full-screen host welcome — a strong transition before the first question. */
 export function Intro() {
   const { state, talking, line } = useGame()
+  const big172 = useSized(172, 200, 210)
   const [p1, p2] = state.players
   return (
     <ScreenShell>
@@ -24,9 +26,9 @@ export function Intro() {
       <p className="sr-only" aria-live="polite">
         Nova says: {line}
       </p>
-      <div className="flex flex-1 flex-col items-center justify-center gap-1 text-center">
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-1 text-center">
         <motion.div initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', damping: 12 }}>
-          <HostAvatar mood={state.host.mood} talking={talking} size={172} reactKey={state.host.key} />
+          <HostAvatar mood={state.host.mood} talking={talking} size={big172} reactKey={state.host.key} />
         </motion.div>
         <motion.p {...beat(0)} className="font-display text-4xl font-black uppercase italic leading-none text-ink">
           Welcome,
@@ -86,11 +88,12 @@ function BigAnnouncement({
   stakes: ReactNode
 }) {
   const { state, talking } = useGame()
+  const big76 = useSized(76, 92, 92)
   return (
     <ScreenShell>
       <Marquee />
       <TopBar left={<span />} />
-      <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-4 text-center">
         <motion.p {...beat(-0.6)} className="font-display text-base font-bold uppercase tracking-[0.35em] text-ink-soft">
           {eyebrow}
         </motion.p>
@@ -112,7 +115,7 @@ function BigAnnouncement({
           <ScoreLine />
         </motion.div>
         <motion.div {...beat(1.3)} className="flex w-full items-start gap-2 text-left">
-          <HostAvatar mood={state.host.mood} talking={talking} size={76} reactKey={state.host.key} />
+          <HostAvatar mood={state.host.mood} talking={talking} size={big76} reactKey={state.host.key} />
           <HostCaption size="lg" className="min-w-0 flex-1" />
         </motion.div>
       </div>
@@ -139,7 +142,7 @@ export function FinalIntro() {
           Round
         </>
       }
-      titleClass="ember-text font-display text-[5.6rem] font-black uppercase italic leading-[0.8] drop-shadow-[0_6px_0_rgba(0,0,0,0.4)]"
+      titleClass="ember-text font-display text-[5.6rem] roomy:text-[7.5rem] font-black uppercase italic leading-[0.8] drop-shadow-[0_6px_0_rgba(0,0,0,0.4)]"
       stakes={
         <div className="flex flex-col items-center">
           <span className="font-display text-4xl font-black text-ink">{top} POINTS</span>
@@ -162,7 +165,7 @@ export function SuddenIntro() {
           Death
         </>
       }
-      titleClass="font-display text-[5.6rem] font-black uppercase italic leading-[0.8] text-wrong drop-shadow-[0_6px_0_rgba(0,0,0,0.5)]"
+      titleClass="font-display text-[5.6rem] roomy:text-[7.5rem] font-black uppercase italic leading-[0.8] text-wrong drop-shadow-[0_6px_0_rgba(0,0,0,0.5)]"
       stakes={
         <p className="font-display text-2xl font-black uppercase leading-tight text-ink">
           One question. One answer.

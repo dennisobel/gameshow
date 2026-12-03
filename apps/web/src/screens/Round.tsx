@@ -18,9 +18,9 @@ import { HostBlock } from '@/components/Host'
 import { PlayerAvatar } from '@/components/PlayerAvatar'
 import { ScoreBar, TimerRing, type ChipStatus } from '@/components/ScoreBar'
 import { CountdownOverlay, StrikeOverlay } from '@/components/Overlays'
-import { Dots, ScreenShell, SettingsButton, SoundToggle, TopBar } from '@/components/Stage'
+import { Column, Dots, ScreenShell, SettingsButton, SoundToggle, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
-import { useNow } from '@/lib/hooks'
+import { useMedia, useNow } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 const colorOf = (p: PlayerId) => (p === 0 ? 'var(--color-p1)' : 'var(--color-p2)')
@@ -108,7 +108,7 @@ function Lane({ r, p, onChoose }: { r: RoundState; p: PlayerId; onChoose: () => 
     <div className="flex min-w-0 flex-col gap-1">
       <p className="truncate px-1 font-display text-sm font-extrabold uppercase tracking-[0.16em]" style={{ color }}>
         {mine ? 'You' : player.name}
-        {computer && !mine ? ' · computer' : ''}
+        {computer && !mine && player.name.trim().toLowerCase() !== 'computer' ? ' · computer' : ''}
       </p>
       {mine ? (
         <Button variant={variantOf(p)} size="lg" block className="h-16 text-2xl" onClick={onChoose} aria-label="Show the choices">
@@ -381,8 +381,13 @@ function Deck({ r, onChoose }: { r: RoundState; onChoose: () => void }) {
  * The board's answers as buttons. Tap one to pick it, then lock it in; tapping
  * the same one again locks it too. Nothing here says what a choice is worth:
  * the phone is not told until the server turns that answer over.
+ *
+ * On a phone or tablet the choices rise from the bottom of the screen. On a laptop they
+ * are "docked": they take the place of the controls in the column beside the board, so
+ * the board stays in view while you choose. With a keyboard, 1 to 8 pick an answer
+ * (pressing it again locks it, as a second tap does) and Enter locks the one picked.
  */
-function ChoiceSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
+function ChoiceSheet({ r, onClose, docked = false }: { r: RoundState; onClose: () => void; docked?: boolean }) {
   const { state, showToast, lockAnswer, sendChoosing, freezeClock } = useGame()
   const titleId = useId()
   const [selected, setSelected] = useState<number | null>(null)
@@ -398,11 +403,34 @@ function ChoiceSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
   const slot = heldSlot(r)
   const held = slot >= 0 ? r.def.question.answers[slot].text : ''
 
+  // Keys act on the choices as they are now, so the handler is swapped in every render
+  // and the listener itself is added once.
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {})
+  onKey.current = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      onClose()
+      return
+    }
+    if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest('input, textarea, select, [contenteditable]')) return
+    if (/^[1-9]$/.test(e.key)) {
+      const i = Number(e.key) - 1
+      if (i < r.options.length && r.options[i].tile === null) {
+        e.preventDefault()
+        choose(i)
+      }
+    } else if (e.key === 'Enter' && selected !== null && target?.tagName !== 'BUTTON') {
+      // (Enter on a focused button presses that button, which is what it should do.)
+      e.preventDefault()
+      lock(selected)
+    }
+  }
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+    const handler = (e: KeyboardEvent) => onKey.current(e)
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
 
   // A lock that lands closes these choices, because the round moves on. If it
   // does not (the game paused, or the server said no), let the player try again.
@@ -443,10 +471,16 @@ function ChoiceSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
       role="dialog"
       aria-modal="false"
       aria-labelledby={titleId}
-      initial={{ y: '100%' }}
-      animate={{ y: 0, transition: { type: 'spring', damping: 30, stiffness: 340 } }}
-      exit={{ y: '100%', transition: { duration: 0.18, ease: 'easeIn' } }}
-      className="safe-bottom absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2.5 rounded-t-[30px] border-t-2 bg-stage-850 px-4 pt-3 shadow-[0_-24px_60px_-12px_rgba(0,0,0,0.7)]"
+      initial={docked ? { y: 18, opacity: 0 } : { y: '100%' }}
+      animate={docked ? { y: 0, opacity: 1, transition: { duration: 0.25, ease: [0.16, 1, 0.3, 1] } } : { y: 0, transition: { type: 'spring', damping: 30, stiffness: 340 } }}
+      exit={docked ? { y: 10, opacity: 0, transition: { duration: 0.14, ease: 'easeIn' } } : { y: '100%', transition: { duration: 0.18, ease: 'easeIn' } }}
+      className={cn(
+        'flex flex-col gap-2.5 bg-stage-850',
+        docked
+          ? 'relative gap-3 rounded-[28px] border-2 p-5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.75)] short:gap-2 short:p-4'
+          : // A strip across the bottom on a phone; a panel centred over the bottom of a tablet.
+            'safe-bottom absolute inset-x-0 bottom-0 z-20 rounded-t-[30px] border-t-2 px-4 pt-3 shadow-[0_-24px_60px_-12px_rgba(0,0,0,0.7)] md:inset-x-auto md:bottom-4 md:left-1/2 md:w-[min(40rem,calc(100%-3rem))] md:-translate-x-1/2 md:rounded-[30px] md:border-2 md:px-5 md:pb-4',
+      )}
       style={{ borderColor: color }}
     >
       <div className="flex items-center gap-2">
@@ -491,7 +525,7 @@ function ChoiceSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
               disabled={taken || !running || sending}
               onClick={() => choose(i)}
               className={cn(
-                'relative flex min-h-14 items-center justify-center rounded-2xl border-2 px-2.5 py-1.5 text-center font-display text-[1.1rem] font-extrabold uppercase leading-[1.05] tracking-wide text-balance transition-[transform,background-color,border-color,color] duration-100 last:odd:col-span-2 enabled:active:scale-[0.97] [@media(max-height:700px)]:min-h-12',
+                'relative flex min-h-14 items-center justify-center rounded-2xl border-2 px-2.5 py-1.5 text-center font-display text-[1.1rem] font-extrabold uppercase leading-[1.05] tracking-wide text-balance transition-[transform,background-color,border-color,color] duration-100 last:odd:col-span-2 enabled:active:scale-[0.97] [@media(max-height:700px)]:min-h-12 short:min-h-12',
                 taken
                   ? 'border-gold/40 bg-stage-900 text-ink-muted line-through'
                   : on
@@ -500,6 +534,11 @@ function ChoiceSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
               )}
               style={on && !taken ? { borderColor: color, background: color, boxShadow: `0 0 0 4px color-mix(in oklab, ${color} 25%, transparent)` } : undefined}
             >
+              {i < 9 && !taken && (
+                <span className="absolute left-2.5 top-1.5 hidden font-display text-xs font-extrabold leading-none opacity-60 pointer-fine:block" aria-hidden="true">
+                  {i + 1}
+                </span>
+              )}
               {o.text}
               {taken && (
                 <span className="absolute -top-2 right-2 rounded-full bg-gold px-1.5 py-0.5 text-[0.65rem] font-extrabold leading-none tracking-wider text-stage-950">
@@ -511,11 +550,12 @@ function ChoiceSheet({ r, onClose }: { r: RoundState; onClose: () => void }) {
         })}
       </div>
 
-      <Button variant={variantOf(0)} size="xl" block disabled={selected === null || !running || sending} onClick={() => selected !== null && lock(selected)}>
-        <LockSimpleIcon size={24} weight="fill" /> {sending ? 'Locking…' : selected === null ? 'Tap an answer' : 'Lock it in'}
+      <Button variant={variantOf(0)} size="xl" block className={docked ? 'short:h-14 short:text-[1.4rem]' : undefined} disabled={selected === null || !running || sending} onClick={() => selected !== null && lock(selected)}>
+        <LockSimpleIcon size={24} weight="fill" /> {sending ? 'Locking…' : selected === null ? 'Pick an answer' : 'Lock it in'}
       </Button>
       <p className="pb-1 text-center text-xs font-bold uppercase tracking-wider text-ink-muted [@media(max-height:700px)]:hidden" aria-live="polite">
         {opp.name} cannot see what you pick.
+        <span className="hidden pointer-fine:inline"> · Keys 1–{Math.min(9, r.options.length)} pick, Enter locks</span>
       </p>
     </motion.div>
   )
@@ -539,6 +579,8 @@ export function Round() {
   const turn = myTurn(r) ? `${r.def.question.id}:${r.phase}` : ''
   const [putAside, setPutAside] = useState('')
   const sheetOpen = turn !== '' && putAside !== turn
+  const desktop = useMedia('(min-width: 1024px)')
+  const docked = desktop && sheetOpen
 
   useEffect(() => {
     if (r.phase === 'wrong') void shake.start({ x: [0, -12, 10, -8, 6, -3, 0], transition: { duration: 0.5 } })
@@ -558,7 +600,7 @@ export function Round() {
 
   return (
     <motion.div animate={shake} className="relative h-full">
-      <ScreenShell className="gap-2.5 [@media(max-height:700px)]:gap-1.5">
+      <ScreenShell className="gap-2.5 md:gap-4 [@media(max-height:700px)]:gap-1.5">
         <TopBar
           left={<RoundChip r={r} />}
           title={<RoundBadge r={r} />}
@@ -569,28 +611,48 @@ export function Round() {
             </>
           }
         />
-        <ScoreBar status={status} center={showTimer ? <TimerRing deadline={r.deadline!} duration={r.duration} frozenAt={r.frozenAt} /> : undefined} />
-        <HostBlock avatar={hostSmall ? 48 : 64} size="sm" />
-        <motion.h2
-          key={r.def.question.id}
-          initial={{ y: 14, opacity: 0, filter: 'blur(6px)' }}
-          animate={{ y: 0, opacity: 1, filter: 'blur(0px)' }}
-          transition={{ delay: 0.25, duration: 0.45 }}
-          className="px-1 text-center font-display text-[1.7rem] font-extrabold uppercase leading-[1.02] tracking-wide text-ink text-balance [@media(max-height:700px)]:text-[1.3rem]"
+        {/* A phone or tablet stacks it all: scores, host, question, board, controls. A
+            laptop puts the board on the right and everything else on the left, so neither
+            has to shrink to fit the height of the screen. */}
+        <Column
+          size="wide"
+          className="flex flex-1 flex-col gap-2.5 md:gap-4 lg:grid lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-10 lg:gap-y-5 xl:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] big:grid-cols-[minmax(0,32rem)_minmax(0,1fr)] big:gap-x-14 [@media(max-height:700px)]:gap-1.5"
         >
-          {r.def.question.prompt}
-        </motion.h2>
-        <AnswerBoard question={r.def.question} tiles={r.tiles} players={state.players} theme={theme} compact />
-        <div className="mt-auto">
-          <Deck r={r} onChoose={() => setPutAside('')} />
-        </div>
+          <ScoreBar className="lg:col-span-2" status={status} center={showTimer ? <TimerRing deadline={r.deadline!} duration={r.duration} frozenAt={r.frozenAt} size={desktop ? 66 : 58} /> : undefined} />
+          <div className="contents lg:flex lg:flex-col lg:justify-center-safe lg:gap-6 lg:short:gap-3">
+            <HostBlock avatar={desktop ? (hostSmall ? 56 : 76) : hostSmall ? 48 : 64} size={desktop ? 'md' : 'sm'} />
+            <motion.h2
+              key={r.def.question.id}
+              initial={{ y: 14, opacity: 0, filter: 'blur(6px)' }}
+              animate={{ y: 0, opacity: 1, filter: 'blur(0px)' }}
+              transition={{ delay: 0.25, duration: 0.45 }}
+              className="px-1 text-center font-display text-[1.7rem] font-extrabold uppercase leading-[1.02] tracking-wide text-ink text-balance roomy:text-[2.2rem] lg:px-0 lg:text-left lg:text-[2.5rem] xl:text-[2.8rem] lg:short:text-[2.1rem] big:text-[3.3rem] [@media(max-height:700px)]:text-[1.3rem]"
+            >
+              {r.def.question.prompt}
+            </motion.h2>
+            <div className="max-lg:order-last max-lg:mt-auto">
+              <AnimatePresence mode="wait" initial={false}>
+                {docked ? (
+                  <ChoiceSheet key={`docked-${turn}`} r={r} docked onClose={() => setPutAside(turn)} />
+                ) : (
+                  <motion.div key="deck" exit={{ opacity: 0, transition: { duration: 0.1 } }}>
+                    <Deck r={r} onChoose={() => setPutAside('')} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+          <div className="lg:col-start-2 lg:row-start-2 lg:flex lg:flex-col lg:justify-center-safe">
+            <AnswerBoard question={r.def.question} tiles={r.tiles} players={state.players} theme={theme} compact />
+          </div>
+        </Column>
       </ScreenShell>
 
       <AnimatePresence>{r.phase === 'countdown' && <CountdownOverlay key="countdown" phaseStart={r.phaseStart} duration={countdownMs} />}</AnimatePresence>
       <AnimatePresence>
         {r.phase === 'wrong' && <StrikeOverlay key={r.phaseStart} label={slot >= 0 ? `“${r.def.question.answers[slot].text}” stands` : undefined} />}
       </AnimatePresence>
-      <AnimatePresence>{sheetOpen && <ChoiceSheet key={turn} r={r} onClose={() => setPutAside(turn)} />}</AnimatePresence>
+      <AnimatePresence>{sheetOpen && !desktop && <ChoiceSheet key={turn} r={r} onClose={() => setPutAside(turn)} />}</AnimatePresence>
     </motion.div>
   )
 }

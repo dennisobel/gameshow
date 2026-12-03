@@ -108,21 +108,24 @@ function Device() {
   const screenKey = state.screen === 'round' && state.round ? `round-${state.round.def.question.id}` : state.screen
   const theme = themeFor(state.screen, state.round?.def.kind, state.outcome)
 
+  // The game fills the window on every screen: a phone, a tablet or a laptop. Each screen
+  // lays itself out for the space it has (see ScreenShell); overlays and sheets are drawn
+  // inside this element, so it is the "frame" they belong to.
   return (
-    <div className="flex min-h-dvh w-full items-center justify-center gap-10 sm:p-6">
+    <div className="min-h-dvh w-full">
       <div
         ref={setFrame}
         data-contrast={settings.highContrast ? 'high' : 'normal'}
         data-motion={settings.reduceMotion ? 'reduced' : 'full'}
-        className="relative isolate h-dvh w-full overflow-hidden bg-stage-900 text-ink sm:h-[min(860px,calc(100dvh-48px))] sm:w-[400px] sm:rounded-[46px] sm:border-[10px] sm:border-[#05040f] sm:shadow-[0_0_0_2px_#2a2466,0_40px_120px_-20px_rgba(91,63,217,0.55)]"
+        className="relative isolate h-dvh w-full overflow-hidden bg-stage-900 text-ink"
       >
         <FrameContext.Provider value={frame}>
           <StageBackdrop theme={theme} bulbs={state.screen === 'home'} />
-          <main className="scrollbar-none relative h-full overflow-y-auto overflow-x-hidden">
+          <main className="stage-scroll relative h-full overflow-y-auto overflow-x-hidden">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={screenKey}
-                className="h-full min-h-[640px]"
+                className="h-full min-h-[600px]"
                 initial={{ opacity: 0, y: 24, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.35, ease: [0.16, 1, 0.3, 1] } }}
                 exit={{ opacity: 0, y: -14, scale: 1.01, transition: { duration: 0.18, ease: 'easeIn' } }}

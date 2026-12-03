@@ -42,20 +42,45 @@ export function StageBackdrop({ theme = 'default', bulbs = false }: { theme?: St
 /** A row of chasing marquee bulbs along the top edge — classic TV-studio signage. */
 export function Marquee({ className }: { className?: string }) {
   return (
+    // Fourteen bulbs on a phone; a wider screen gets one more in every gap, so they stay as
+    // close together as they look on a phone instead of spreading thin.
     <div className={cn('absolute inset-x-6 top-2 flex justify-between', className)}>
-      {Array.from({ length: 14 }, (_, i) => (
+      {Array.from({ length: 27 }, (_, i) => (
         <span
           key={i}
-          className="size-1.5 animate-chase rounded-full bg-gold shadow-[0_0_8px_2px_rgba(255,201,64,0.6)]"
-          style={{ animationDelay: i % 2 ? '0.8s' : '0s' }}
+          className={cn('size-1.5 animate-chase rounded-full bg-gold shadow-[0_0_8px_2px_rgba(255,201,64,0.6)]', i % 2 === 1 && 'max-md:hidden')}
+          style={{ animationDelay: (i >> 1) % 2 ? '0.8s' : '0s' }}
         />
       ))}
     </div>
   )
 }
 
+/** A screen: the whole window, with the safe areas and side margins every screen needs.
+ *  The header spans it; the content sits in a Column. */
 export function ScreenShell({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('safe-top safe-bottom relative flex h-full flex-col px-4', className)}>{children}</div>
+  return <div className={cn('safe-top safe-bottom relative flex h-full flex-col px-4 sm:px-6 lg:px-10', className)}>{children}</div>
+}
+
+const COLUMN = {
+  /** The width of a comfortable form, centred on bigger screens. */
+  narrow: 'max-w-lg',
+  /** One column that grows a little on a tablet: results and announcements. */
+  medium: 'max-w-xl md:max-w-2xl',
+  /** One column on a phone or tablet, and room for two side by side on a laptop. */
+  wide: 'max-w-xl md:max-w-2xl lg:max-w-6xl big:max-w-7xl',
+}
+
+/** On a laptop, the side-by-side parts of a screen sit on cards of their own, so two
+ *  columns read as two groups rather than as one wide sprawl. On smaller screens there is
+ *  one column and no card. */
+export const LAPTOP_PANEL =
+  'lg:rounded-[28px] lg:border lg:border-white/10 lg:bg-stage-850/60 lg:p-6 lg:shadow-[0_24px_60px_-30px_rgba(0,0,0,0.7)] lg:backdrop-blur'
+
+/** Where a screen's content goes: as wide as the screen on a phone, centred and kept to a
+ *  readable width on anything bigger. */
+export function Column({ size = 'narrow', className, children }: { size?: keyof typeof COLUMN; className?: string; children: ReactNode }) {
+  return <div className={cn('mx-auto w-full', COLUMN[size], className)}>{children}</div>
 }
 
 /** "ON AIR" badge. */

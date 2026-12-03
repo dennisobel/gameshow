@@ -4,7 +4,7 @@ import { FireIcon, LockSimpleIcon, XIcon } from '@phosphor-icons/react'
 import { useGame } from '@/game/GameContext'
 import type { PlayerId } from '@/game/machine'
 import { PlayerAvatar } from './PlayerAvatar'
-import { useNow } from '@/lib/hooks'
+import { useNow, useSized } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 /** Counts up/down to `value` and pulses when it changes. */
@@ -41,23 +41,24 @@ function PlayerChip({ player, status = 'idle', align }: { player: PlayerId; stat
   const color = player === 0 ? 'var(--color-p1)' : 'var(--color-p2)'
   const right = align === 'right'
   const streakHot = p.streak >= 2
+  const chipAvatar = useSized(38, 42, 50)
 
   return (
     <div
       className={cn(
-        'relative flex min-w-0 items-center gap-2 rounded-2xl border bg-stage-800/80 px-2 py-1.5 transition-[border-color,box-shadow] duration-300',
+        'relative flex min-w-0 items-center gap-2 rounded-2xl border bg-stage-800/80 px-2 py-1.5 transition-[border-color,box-shadow] duration-300 lg:gap-3 lg:rounded-[22px] lg:px-3 lg:py-2',
         right && 'flex-row-reverse text-right',
         status === 'winner' ? 'shadow-[0_0_0_2px_var(--glow),0_0_24px_-4px_var(--glow)]' : '',
       )}
       style={{ borderColor: `color-mix(in oklab, ${color} 45%, transparent)`, ['--glow' as string]: color }}
     >
-      <PlayerAvatar player={player} variant={p.avatar} size={38} mood={status === 'struck' ? 'sad' : 'happy'} />
+      <PlayerAvatar player={player} variant={p.avatar} size={chipAvatar} mood={status === 'struck' ? 'sad' : 'happy'} />
       <div className="min-w-0 flex-1">
-        <p className="truncate font-display text-[0.8rem] font-bold uppercase leading-none tracking-[0.14em]" style={{ color }}>
+        <p className="truncate font-display text-[0.8rem] font-bold uppercase leading-none tracking-[0.14em] lg:text-sm" style={{ color }}>
           {p.name}
         </p>
         <div className={cn('flex items-center gap-1.5', right && 'flex-row-reverse')}>
-          <AnimatedNumber value={p.score} className="font-display text-[2rem] font-extrabold leading-none text-ink" />
+          <AnimatedNumber value={p.score} className="font-display text-[2rem] font-extrabold leading-none text-ink lg:text-[2.6rem] big:text-[3rem]" />
           {status === 'locked' && <LockSimpleIcon size={16} weight="fill" className="text-gold" aria-label="Locked in" />}
           {status === 'struck' && (
             <span className="grid size-5 place-items-center rounded bg-wrong text-white" aria-label="Fell short">
@@ -107,7 +108,7 @@ interface ScoreBarProps {
 
 export function ScoreBar({ status = ['idle', 'idle'], center, className }: ScoreBarProps) {
   return (
-    <div className={cn('grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2', className)}>
+    <div className={cn('grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 lg:mx-auto lg:w-full lg:max-w-4xl lg:gap-4 big:max-w-5xl', className)}>
       <PlayerChip player={0} status={status[0]} align="left" />
       <div className="grid min-w-10 place-items-center">
         {center ?? <span className="font-display text-lg font-extrabold italic text-ink-muted">VS</span>}

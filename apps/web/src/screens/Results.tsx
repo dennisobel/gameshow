@@ -19,6 +19,7 @@ import { AnimatedNumber } from '@/components/ScoreBar'
 import { Confetti } from '@/components/Overlays'
 import { ReactionBar } from '@/components/ReactionBar'
 import { Dots, Eyebrow, Marquee, ScreenShell, TopBar } from '@/components/Stage'
+import { useSized } from '@/lib/hooks'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -41,16 +42,17 @@ export function RoundResult() {
   }, [w, state.players])
 
   const others = ([0, 1] as PlayerId[]).filter((p) => p !== w)
+  const big = useSized(1, 1.2, 1.2)
 
   return (
     <ScreenShell>
       <TopBar left={<span />} title={<Eyebrow className="text-ink-soft">Round {rec?.number ?? state.roundIndex + 1} complete</Eyebrow>} />
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-3 text-center">
         {w !== null && rec ? (
           <motion.div initial={{ scale: 0.7, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', damping: 14 }} className="flex flex-col items-center">
             <div className="relative">
               <span className="absolute inset-0 animate-pulse-ring rounded-full border-4" style={{ borderColor: colorOf(w) }} aria-hidden="true" />
-              <PlayerAvatar player={w} variant={state.players[w].avatar} size={96} />
+              <PlayerAvatar player={w} variant={state.players[w].avatar} size={Math.round(96 * big)} />
             </div>
             <p className="mt-2 font-display text-5xl font-black uppercase italic leading-none" style={{ color: colorOf(w) }}>
               {state.players[w].name}
@@ -66,7 +68,7 @@ export function RoundResult() {
             >
               +{rec.points}
             </motion.p>
-            <AnimatedNumber value={shown} className="font-display text-[5.5rem] font-black leading-[0.9] text-ink" />
+            <AnimatedNumber value={shown} className="font-display text-[5.5rem] font-black leading-[0.9] text-ink roomy:text-[7rem]" />
           </motion.div>
         ) : (
           <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
@@ -110,12 +112,13 @@ export function Scoreboard() {
   const next = state.deck[state.roundIndex + 1]
   const nextNumber = state.roundIndex + 2
   const max = Math.max(1, ...state.players.map((p) => p.score))
+  const big = useSized(1, 1.2, 1.2)
 
   return (
     <ScreenShell>
       <Marquee />
       <TopBar left={<span />} />
-      <div className="flex flex-1 flex-col items-center justify-center gap-5">
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-5">
         <div className="w-full">
           <div className="flex items-center gap-3" aria-hidden="true">
             <span className="h-1 flex-1 rounded-full bg-linear-to-r from-transparent to-gold" />
@@ -180,7 +183,7 @@ export function Scoreboard() {
         </div>
 
         <div className="flex w-full flex-col items-center gap-2">
-          <HostAvatar mood={state.host.mood} talking={talking} size={104} reactKey={state.host.key} />
+          <HostAvatar mood={state.host.mood} talking={talking} size={Math.round(104 * big)} reactKey={state.host.key} />
           <HostCaption size="lg" tail="top" className="w-full text-center" />
         </div>
 
@@ -225,10 +228,10 @@ function Scores({ first }: { first: PlayerId }) {
   const second: PlayerId = first === 0 ? 1 : 0
   return (
     <div className="flex flex-col items-center">
-      <p className="font-display text-6xl font-black uppercase italic leading-none" style={{ color: colorOf(first) }}>
+      <p className="font-display text-6xl font-black uppercase italic leading-none roomy:text-7xl" style={{ color: colorOf(first) }}>
         {state.players[first].name}
       </p>
-      <p className="font-display text-[6rem] font-black leading-[0.9] tabular text-ink">{state.players[first].score}</p>
+      <p className="font-display text-[6rem] font-black leading-[0.9] tabular text-ink roomy:text-[7.5rem]">{state.players[first].score}</p>
       <div className="mt-1 flex items-center gap-2 rounded-full bg-stage-800/80 px-3 py-1">
         <PlayerAvatar player={second} variant={state.players[second].avatar} size={28} mood="neutral" />
         <span className="font-display text-lg font-extrabold uppercase tracking-wider" style={{ color: colorOf(second) }}>
@@ -251,6 +254,7 @@ export function Result() {
   const gone = !computer && !state.connected[1]
   const asked = state.rematch[0]
   const theyAsked = !computer && state.rematch[1]
+  const big = useSized(1, 1.2, 1.2)
 
   const rematchLabel = gone
     ? opponent.name + ' left the game'
@@ -265,7 +269,7 @@ export function Result() {
           : 'Play again'
 
   const actions = (
-    <div className="flex flex-col gap-3">
+    <div className="mx-auto flex w-full max-w-md flex-col gap-3 md:max-w-lg">
       <Button size="xl" block className={cn(!asked && !gone && 'animate-glow')} disabled={gone || asked} onClick={requestRematch}>
         <ArrowCounterClockwiseIcon size={24} weight="bold" /> {rematchLabel}
       </Button>
@@ -294,8 +298,8 @@ export function Result() {
     return (
       <ScreenShell>
         {top}
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-          <HostAvatar mood="surprised" talking={talking} size={140} reactKey={state.host.key} />
+        <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-4 text-center">
+          <HostAvatar mood="surprised" talking={talking} size={Math.round(140 * big)} reactKey={state.host.key} />
           <h1 className="font-display text-6xl font-black uppercase italic leading-none text-ink">It's a draw</h1>
           <div className="flex gap-8">
             {([0, 1] as PlayerId[]).map((p) => (
@@ -321,7 +325,7 @@ export function Result() {
     return (
       <ScreenShell>
         {top}
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
+        <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-4 text-center">
           <p className="font-display text-sm font-bold uppercase tracking-[0.3em] text-ink-muted">Final score</p>
           <h1 className="font-display text-6xl font-black uppercase italic leading-none text-ink">Good game.</h1>
           <Scores first={outcome} />
@@ -332,7 +336,7 @@ export function Result() {
             </p>
           </div>
           <div className="flex w-full items-start gap-2 text-left">
-            <HostAvatar mood={state.host.mood} talking={talking} size={80} reactKey={state.host.key} />
+            <HostAvatar mood={state.host.mood} talking={talking} size={Math.round(80 * big)} reactKey={state.host.key} />
             <HostCaption size="lg" className="min-w-0 flex-1" />
           </div>
         </div>
@@ -346,9 +350,9 @@ export function Result() {
       <Confetti run={win} />
       <Marquee />
       {top}
-      <div className="relative z-30 flex flex-1 flex-col items-center justify-center gap-2 text-center">
+      <div className="relative z-30 mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center gap-2 text-center md:max-w-2xl">
         <motion.div initial={{ scale: 0.3, rotate: -20, opacity: 0 }} animate={{ scale: 1, rotate: 0, opacity: 1 }} transition={{ type: 'spring', damping: 10 }} className="relative">
-          <HostAvatar mood="celebrate" talking={talking} size={150} reactKey={state.host.key} />
+          <HostAvatar mood="celebrate" talking={talking} size={Math.round(150 * big)} reactKey={state.host.key} />
         </motion.div>
         <motion.p
           initial={{ y: 20, opacity: 0 }}

@@ -5,6 +5,14 @@
    gold for the board and points, violet for the AI host.
    ------------------------------------------------------------------ */
 @custom-variant large (html[data-text="large"] &);
+/* A screen with room to spare in both directions: a tablet or a laptop, but not a phone
+   turned sideways, which is wide and short. Sizes that grow with the screen use it. */
+@custom-variant roomy (@media (min-width: 768px) and (min-height: 700px));
+/* A short screen: most laptops (768 to 800 pixels tall) and phones. Used to tighten a layout
+   that must fit without scrolling, such as the choices during a round. */
+@custom-variant short (@media (max-height: 820px));
+/* A big desktop monitor (1080p and up): wide and tall enough for the board to grow again. */
+@custom-variant big (@media (min-width: 1536px) and (min-height: 960px));
 
 @theme {
   --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
@@ -168,6 +176,15 @@ html[data-text="large"] {
   .safe-bottom { padding-bottom: max(env(safe-area-inset-bottom), 1rem); }
   .scrollbar-none { scrollbar-width: none; }
   .scrollbar-none::-webkit-scrollbar { display: none; }
+  /* The page's own scroll: invisible on touch screens, where you just swipe, and a thin
+     on-theme bar with a mouse, where a hidden scrollbar hides that there is more below. */
+  .stage-scroll { scrollbar-width: none; }
+  .stage-scroll::-webkit-scrollbar { display: none; }
+  @media (pointer: fine) {
+    .stage-scroll { scrollbar-width: thin; scrollbar-color: var(--color-stage-600) transparent; }
+    .stage-scroll::-webkit-scrollbar { display: block; width: 8px; }
+    .stage-scroll::-webkit-scrollbar-thumb { background: var(--color-stage-600); border-radius: 8px; }
+  }
   .perspective { perspective: 900px; }
   .preserve-3d { transform-style: preserve-3d; }
   .backface-hidden { backface-visibility: hidden; -webkit-backface-visibility: hidden; }

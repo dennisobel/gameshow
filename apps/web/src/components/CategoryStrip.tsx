@@ -48,8 +48,11 @@ export function CategoryStrip({ className }: { className?: string }) {
       <p className="mb-1.5 px-1 font-display text-sm font-bold uppercase tracking-[0.22em] text-ink-muted">
         Pick a category
       </p>
+      {/* A strip that scrolls sideways under a thumb on a phone; on anything wider every
+          category is in view at once, as a grid, because scrolling sideways with a mouse
+          or on a tablet held at arm's length is a chore. */}
       <div
-        className="scrollbar-none -mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+        className="scrollbar-none -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 md:mx-0 md:grid md:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] md:overflow-visible md:px-0 md:pb-0"
         role="radiogroup"
         aria-label="Category"
       >
@@ -66,7 +69,7 @@ export function CategoryStrip({ className }: { className?: string }) {
                 play('tap')
               }}
               className={cn(
-                'relative flex h-16 w-36 shrink-0 flex-col justify-center rounded-2xl border-2 px-3 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97]',
+                'relative flex h-16 w-36 shrink-0 flex-col justify-center rounded-2xl border-2 px-3 text-left transition-[transform,border-color,background-color] duration-150 active:scale-[0.97] md:w-auto',
                 selected ? 'bg-stage-700' : 'border-transparent bg-stage-800/70 hover:bg-stage-700/80',
               )}
               style={{ borderColor: selected ? c.accent : undefined }}
