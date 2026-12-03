@@ -101,8 +101,8 @@ export function JoinGame() {
       </Column>
       {/* One column on a phone or tablet. On a laptop the code and who you are sit side by
           side, and the button sits under the second, as on the screens for starting a game. */}
-      <form onSubmit={submit} className="flex flex-1 flex-col" noValidate>
-        <Column size="wide" className="flex flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-10">
+      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
+        <Column size="wide" className="flex min-h-0 flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-10">
         <div className="scrollbar-none -mx-4 flex flex-1 flex-col items-center gap-4 overflow-y-auto px-4 pb-2 pt-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:flex-none lg:grid-cols-2 lg:items-stretch lg:gap-8 lg:overflow-visible lg:px-0 lg:pt-6">
           <div className={cn("flex w-full flex-col items-center justify-center gap-2", LAPTOP_PANEL)}>
             <label htmlFor={id} className="font-display text-sm font-bold uppercase tracking-[0.3em] text-ink-muted">

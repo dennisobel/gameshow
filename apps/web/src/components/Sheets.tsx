@@ -25,6 +25,7 @@ import { SwitchRow } from './ui/switch'
 import { Segmented } from './ui/segmented'
 import { Button } from './ui/button'
 import { PlayerAvatar } from './PlayerAvatar'
+import { LiveBoard } from './LiveBoard'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -192,6 +193,16 @@ export function ShareSheet() {
 
 /** Wins in live games between two players. Nothing here is invented: with no
  *  finished games, the list is empty and says so. */
+/** The Live board as a sheet: how a phone, with no room beside the game, gets to it. */
+export function LiveSheet() {
+  const { overlay, setOverlay } = useGame()
+  return (
+    <Sheet open={overlay === 'live'} onOpenChange={(o) => !o && setOverlay(null)} title="Live board" description="What is on air right now, the top players and the latest results">
+      <LiveBoard bare className="pb-4" />
+    </Sheet>
+  )
+}
+
 export function LeaderboardSheet() {
   const { overlay, setOverlay } = useGame()
   const open = overlay === 'leaderboard'

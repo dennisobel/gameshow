@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import {
   ArrowCounterClockwiseIcon,
@@ -18,6 +18,8 @@ import { PlayerAvatar } from '@/components/PlayerAvatar'
 import { AnimatedNumber } from '@/components/ScoreBar'
 import { Confetti } from '@/components/Overlays'
 import { ReactionBar } from '@/components/ReactionBar'
+import { RoundTrack } from '@/components/RoundTrack'
+import { LiveBoard } from '@/components/LiveBoard'
 import { Dots, Eyebrow, Marquee, ScreenShell, TopBar } from '@/components/Stage'
 import { useSized } from '@/lib/hooks'
 import { Button } from '@/components/ui/button'
@@ -154,33 +156,7 @@ export function Scoreboard() {
           </ol>
         </div>
 
-        <div className="flex items-center gap-2" aria-label="Round history">
-          {state.deck.map((def, i) => {
-            const rec = state.history.find((h) => h.number === i + 1 && h.kind !== 'sudden')
-            const isNext = i === state.roundIndex + 1
-            return (
-              <div key={i} className="flex flex-col items-center gap-1">
-                <span
-                  className={cn(
-                    'grid size-10 place-items-center rounded-full border-2 font-display text-base font-extrabold',
-                    rec?.winner === 0 && 'border-p1 bg-p1 text-stage-950',
-                    rec?.winner === 1 && 'border-p2 bg-p2 text-stage-950',
-                    rec && rec.winner === null && 'border-stage-500 bg-stage-700 text-ink-muted',
-                    !rec && (isNext ? 'border-gold text-gold' : 'border-stage-600 text-ink-muted'),
-                  )}
-                  aria-label={
-                    rec
-                      ? `Round ${i + 1}: ${rec.winner === null ? 'nobody' : state.players[rec.winner].name}`
-                      : `Round ${i + 1}: ${isNext ? 'up next' : 'to play'}`
-                  }
-                >
-                  {rec ? (rec.winner === null ? '–' : state.players[rec.winner].name[0].toUpperCase()) : def.kind === 'final' ? <FireIcon size={18} weight="fill" /> : i + 1}
-                </span>
-                <span className="text-[0.65rem] font-bold uppercase tracking-wider text-ink-muted">R{i + 1}</span>
-              </div>
-            )
-          })}
-        </div>
+        <RoundTrack highlight={state.roundIndex + 1} />
 
         <div className="flex w-full flex-col items-center gap-2">
           <HostAvatar mood={state.host.mood} talking={talking} size={Math.round(104 * big)} reactKey={state.host.key} />
@@ -298,6 +274,7 @@ export function Result() {
     return (
       <ScreenShell>
         {top}
+      <ResultFrame>
         <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-4 text-center">
           <HostAvatar mood="surprised" talking={talking} size={Math.round(140 * big)} reactKey={state.host.key} />
           <h1 className="font-display text-6xl font-black uppercase italic leading-none text-ink">It's a draw</h1>
@@ -315,6 +292,7 @@ export function Result() {
           <HostCaption size="lg" tail="none" className="w-full text-center" />
         </div>
         {actions}
+      </ResultFrame>
       </ScreenShell>
     )
   }
@@ -325,6 +303,7 @@ export function Result() {
     return (
       <ScreenShell>
         {top}
+      <ResultFrame>
         <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center md:max-w-2xl gap-4 text-center">
           <p className="font-display text-sm font-bold uppercase tracking-[0.3em] text-ink-muted">Final score</p>
           <h1 className="font-display text-6xl font-black uppercase italic leading-none text-ink">Good game.</h1>
@@ -341,6 +320,7 @@ export function Result() {
           </div>
         </div>
         {actions}
+      </ResultFrame>
       </ScreenShell>
     )
   }
@@ -350,6 +330,7 @@ export function Result() {
       <Confetti run={win} />
       <Marquee />
       {top}
+      <ResultFrame>
       <div className="relative z-30 mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center gap-2 text-center md:max-w-2xl">
         <motion.div initial={{ scale: 0.3, rotate: -20, opacity: 0 }} animate={{ scale: 1, rotate: 0, opacity: 1 }} transition={{ type: 'spring', damping: 10 }} className="relative">
           <HostAvatar mood="celebrate" talking={talking} size={Math.round(150 * big)} reactKey={state.host.key} />
@@ -369,7 +350,51 @@ export function Result() {
         <HostCaption size="lg" tail="top" className="mt-2 w-full text-center" />
       </div>
       <div className="relative z-30">{actions}</div>
+      </ResultFrame>
     </ScreenShell>
+  )
+}
+
+/** On a laptop the result gets company: how each round went, and the top players, in a
+ *  column beside it. On smaller screens it is the result alone. */
+function ResultFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-1 flex-col lg:mx-auto lg:grid lg:w-full lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:gap-10">
+      <div className="flex flex-1 flex-col">{children}</div>
+      <aside aria-label="How the game went" className="relative z-30 hidden lg:flex lg:flex-col lg:justify-center-safe lg:gap-4 lg:py-4">
+        <RoundByRound />
+        <LiveBoard sections={['top']} />
+      </aside>
+    </div>
+  )
+}
+
+/** Every round of the game just played: who took it, with what, and for how much. */
+function RoundByRound() {
+  const { state } = useGame()
+  return (
+    <section aria-labelledby="rbr-h" className="rounded-[28px] border border-white/10 bg-stage-850/60 p-5 backdrop-blur">
+      <h2 id="rbr-h" className="mb-2 font-display text-sm font-bold uppercase tracking-[0.22em] text-ink-muted">
+        Round by round
+      </h2>
+      <ol className="flex flex-col gap-1.5">
+        {state.history.map((h) => (
+          <li key={`${h.kind}-${h.number}`} className="flex items-center gap-2.5 rounded-xl px-1 py-1">
+            <span className="grid h-7 min-w-9 place-items-center rounded-full bg-stage-950 px-1.5 font-display text-sm font-extrabold text-gold">
+              {h.kind === 'sudden' ? 'SD' : `R${h.number}`}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-bold" style={{ color: h.winner === null ? undefined : colorOf(h.winner) }}>
+                {h.winner === null ? 'Nobody' : state.players[h.winner].name}
+                {h.stolen && <span className="font-semibold text-ink-muted"> · stole it</span>}
+              </span>
+              {h.answer && <span className="block truncate text-xs font-semibold text-ink-muted">“{h.answer}”</span>}
+            </span>
+            {h.winner !== null && <span className="font-display text-lg font-extrabold tabular text-gold">+{h.points}</span>}
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }
 

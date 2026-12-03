@@ -14,6 +14,7 @@ import {
 import { useGame } from '@/game/GameContext'
 import type { PlayerId, RoundState, Submission } from '@/game/machine'
 import { AnswerBoard } from '@/components/AnswerBoard'
+import { RoundTrack } from '@/components/RoundTrack'
 import { HostBlock } from '@/components/Host'
 import { PlayerAvatar } from '@/components/PlayerAvatar'
 import { ScoreBar, TimerRing, type ChipStatus } from '@/components/ScoreBar'
@@ -620,6 +621,8 @@ export function Round() {
         >
           <ScoreBar className="lg:col-span-2" status={status} center={showTimer ? <TimerRing deadline={r.deadline!} duration={r.duration} frozenAt={r.frozenAt} size={desktop ? 66 : 58} /> : undefined} />
           <div className="contents lg:flex lg:flex-col lg:justify-center-safe lg:gap-6 lg:short:gap-3">
+            {/* On a laptop there is room to keep the whole game in view: who won each round so far. */}
+            <RoundTrack highlight={r.def.kind === 'sudden' ? -1 : state.roundIndex} highlightLabel="being played" className="hidden lg:flex lg:short:hidden" />
             <HostBlock avatar={desktop ? (hostSmall ? 56 : 76) : hostSmall ? 48 : 64} size={desktop ? 'md' : 'sm'} />
             <motion.h2
               key={r.def.question.id}

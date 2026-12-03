@@ -2,11 +2,12 @@ import { motion } from 'motion/react'
 import { RankingIcon, RobotIcon, SignInIcon, UsersThreeIcon } from '@phosphor-icons/react'
 import { useGame } from '@/game/GameContext'
 import { HostBlock } from '@/components/Host'
-import { Column, LiveBadge, ScreenShell, TopBar } from '@/components/Stage'
+import { Column, ScreenShell, TopBar } from '@/components/Stage'
 import { Button } from '@/components/ui/button'
 import { unlockAudio } from '@/lib/sound'
-import { useSized, useTier } from '@/lib/hooks'
+import { useMedia, useSized, useTier } from '@/lib/hooks'
 import { CategoryStrip } from '@/components/CategoryStrip'
+import { LiveBoard, LiveChip } from '@/components/LiveBoard'
 import { regionName } from '@/game/region'
 
 export function Wordmark({ size = 'lg' }: { size?: 'lg' | 'sm' }) {
@@ -14,7 +15,7 @@ export function Wordmark({ size = 'lg' }: { size?: 'lg' | 'sm' }) {
   return (
     <h1 className="flex flex-col items-center font-display font-black uppercase italic leading-[0.82]">
       <span className={big ? 'text-2xl tracking-[0.42em] text-ink-soft md:text-3xl' : 'text-base tracking-[0.4em] text-ink-soft'}>On the</span>
-      <span className={big ? 'gold-text text-[5.4rem] drop-shadow-[0_6px_0_rgba(0,0,0,0.35)] md:text-[7rem] xl:text-[8rem]' : 'gold-text text-5xl'}>Board</span>
+      <span className={big ? 'gold-text text-[5.4rem] drop-shadow-[0_6px_0_rgba(0,0,0,0.35)] md:text-[7rem] 2xl:text-[8rem]' : 'gold-text text-5xl'}>Board</span>
       <span className="mt-1.5 flex gap-1 md:mt-2.5 md:gap-1.5" aria-hidden="true">
         {[1, 1, 0, 0, 0].map((lit, i) => (
           <span key={i} className={lit ? 'h-1.5 w-7 rounded-full bg-gold md:w-9' : 'h-1.5 w-7 rounded-full bg-stage-600 md:w-9'} />
@@ -44,11 +45,16 @@ function Tile({ icon, title, sub, onClick }: { icon: React.ReactNode; title: str
  * The front door. On a phone: the host and the title, then everything you can do below.
  * On a tablet the same, with more room. On a laptop the two sit side by side: the show on
  * the left, and on the right a panel with the categories and the ways to play.
+ *
+ * The Live board (what is on air, the top players, recent results, your record) is a
+ * sheet behind the LIVE sign on a phone; below the panel on a tablet; a strip across the
+ * bottom on a small laptop; and a column of its own on a wide one.
  */
 export function Home() {
   const { act, setOverlay, sharedGame, clearShared, ready } = useGame()
   const tier = useTier()
   const host = useSized(148, 176, 196)
+  const wide = useMedia('(min-width: 1280px)')
   const go = (screen: 'setup' | 'create' | 'join') => {
     unlockAudio()
     act({ type: 'NAV', screen })
@@ -56,8 +62,11 @@ export function Home() {
 
   return (
     <ScreenShell>
-      <TopBar left={<LiveBadge />} />
-      <Column size="wide" className="flex flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,27rem)] lg:items-center lg:gap-14 lg:py-4">
+      <TopBar left={<LiveChip />} />
+      <Column
+        size="wide"
+        className="flex flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,27rem)] lg:items-center lg:gap-x-14 lg:gap-y-8 lg:py-4 xl:max-w-7xl xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)_minmax(0,22rem)] xl:gap-x-10"
+      >
         <div className="flex flex-1 flex-col items-center justify-center gap-4 py-2 text-center md:gap-6 lg:py-0">
           <HostBlock layout="stage" avatar={host} size={tier === 'phone' ? 'sm' : 'md'} />
           <motion.div initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', damping: 14, delay: 0.1 }}>
@@ -101,6 +110,13 @@ export function Home() {
           </div>
           <Tile icon={<RankingIcon size={22} weight="fill" />} title="Leaderboard" sub="Wins in live games" onClick={() => setOverlay('leaderboard')} />
         </div>
+
+        {tier !== 'phone' && (
+          <LiveBoard
+            layout={wide ? 'stack' : 'row'}
+            className="mt-6 md:mx-auto md:w-full md:max-w-xl lg:col-span-2 lg:mt-0 lg:max-w-none xl:col-span-1 xl:self-center"
+          />
+        )}
       </Column>
     </ScreenShell>
   )

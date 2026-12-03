@@ -108,3 +108,44 @@ export class ApiError extends Error {
     return this.status === 0
   }
 }
+
+/** One side of a game on the Live board. */
+export interface ApiLiveSeat {
+  name: string
+  avatar: number
+  score: number
+}
+
+/** A game being played right now. Carries no room code: it cannot be joined from here. */
+export interface ApiOnAir {
+  mode: 'live' | 'bot'
+  category: string
+  round: number
+  rounds: number
+  sudden: boolean
+  players: [ApiLiveSeat & { computer: boolean }, ApiLiveSeat & { computer: boolean }]
+}
+
+/** A finished game between two people. */
+export interface ApiRecent {
+  category: string
+  players: [ApiLiveSeat, ApiLiveSeat]
+  winner: 0 | 1 | null
+  endedAt: string
+}
+
+/** The Live board: what is on air, who is online, recent results and the top players. */
+export interface ApiLive {
+  onAir: ApiOnAir[]
+  online: number
+  recent: ApiRecent[]
+  top: ApiLeaderRow[]
+  at: string
+}
+
+/** This player's own record. */
+export interface ApiRecord {
+  played: number
+  won: number
+  best: number
+}

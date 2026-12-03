@@ -30,6 +30,7 @@ type Server struct {
 	mux    *http.ServeMux
 	hub    *live.Hub
 	voice  *voice.Service
+	live   liveCache
 }
 
 func New(cfg config.Config, st *store.Store, log *slog.Logger) *Server {
@@ -83,6 +84,8 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /v1/categories", s.handleCategories)
 	m.HandleFunc("GET /v1/regions", s.handleRegions)
+	m.Handle("GET /v1/live", s.rateLimit(120, time.Minute)(http.HandlerFunc(s.handleLive)))
+	m.Handle("GET /v1/me/record", s.authed(http.HandlerFunc(s.handleMyRecord)))
 
 	// Spin and play.
 	m.Handle("POST /v1/games", s.authed(http.HandlerFunc(s.handleSpin)))

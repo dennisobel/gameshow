@@ -927,3 +927,54 @@ func TestAnOversizedMessageDropsOnlyItsSender(t *testing.T) {
 	a.waitFor("the show to resume", func(s stateMsg) bool { return !s.View.Paused })
 	b2.waitFor("the face-off again", inPhase(PhaseFaceoff))
 }
+
+// The Live board lists games being played: who, in what, how far in and the score. It must
+// never carry a room code (which would let anyone into the room) and lists a room only
+// while its match is actually being played.
+func TestTheLiveBoardShowsGamesOnAirWithoutTheirCodes(t *testing.T) {
+	e := newEnv(t)
+	room, a, b := e.twoPhones(testDeck(), 0, 0)
+
+	onAir, online := e.hub.Live(10)
+	if len(onAir) != 0 || online != 2 {
+		t.Fatalf("before the start: %d on air and %d online, want 0 and 2", len(onAir), online)
+	}
+
+	toFaceoff(a, b)
+	onAir, online = e.hub.Live(10)
+	if len(onAir) != 1 || online != 2 {
+		t.Fatalf("during the match: %d on air and %d online, want 1 and 2", len(onAir), online)
+	}
+	g := onAir[0]
+	if g.Mode != "live" || g.Category != "Food" || g.Round != 1 || g.Rounds != len(testDeck().Rounds) ||
+		g.Players[0].Name != "Nairobi" || g.Players[1].Name != "Mombasa" || g.Players[0].Computer || g.Players[1].Computer {
+		t.Fatalf("on air = %+v", g)
+	}
+	raw, _ := json.Marshal(onAir)
+	if strings.Contains(string(raw), room.Code()) || strings.Contains(string(raw), "SHARE1") || strings.Contains(string(raw), "user") {
+		t.Fatalf("the Live board carries something that identifies a room or an account: %s", raw)
+	}
+
+	// A game against the computer is on air too, and says which seat is the computer.
+	solo, ticket := e.create(true, testDeck())
+	me := e.dial("Solo", solo.Code(), ticket.Token, 0)
+	me.waitFor("the lobby", func(s stateMsg) bool { return s.View.Connected[0] })
+	me.send(clientMsg{T: "start"})
+	me.waitFor("the game to start", func(s stateMsg) bool { return s.View.Screen != ScreenLobby })
+	onAir, _ = e.hub.Live(10)
+	if len(onAir) != 2 || onAir[0].Mode != "live" || onAir[1].Mode != "bot" || !onAir[1].Players[1].Computer {
+		t.Fatalf("with a game against the computer: %+v (want the two-person game first)", onAir)
+	}
+	if one, _ := e.hub.Live(1); len(one) != 1 {
+		t.Fatalf("a limit of 1 listed %d", len(one))
+	}
+
+	// A room that is closed is off air.
+	room.Close("test over")
+	onAir, _ = e.hub.Live(10)
+	for _, g := range onAir {
+		if g.Mode == "live" {
+			t.Fatalf("a closed room is still on air: %+v", onAir)
+		}
+	}
+}

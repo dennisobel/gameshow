@@ -7,7 +7,7 @@ import { FrameContext } from '@/components/ui/frame'
 import { StageBackdrop, type StageTheme } from '@/components/Stage'
 import { AudienceLayer, ReactionLayer, Toast } from '@/components/Overlays'
 import { PauseOverlay } from '@/components/PauseOverlay'
-import { AboutSheet, LeaderboardSheet, SettingsSheet, ShareSheet } from '@/components/Sheets'
+import { AboutSheet, LeaderboardSheet, LiveSheet, SettingsSheet, ShareSheet } from '@/components/Sheets'
 import { Home } from '@/screens/Home'
 import { CreateGame, Setup } from '@/screens/Setup'
 import { JoinGame } from '@/screens/CreateJoin'
@@ -143,6 +143,7 @@ function Device() {
           <AboutSheet />
           <ShareSheet />
           <LeaderboardSheet />
+          <LiveSheet />
         </FrameContext.Provider>
       </div>
     </div>

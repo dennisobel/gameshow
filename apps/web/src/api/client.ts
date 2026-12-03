@@ -3,6 +3,8 @@ import {
   type ApiCategory,
   type ApiGame,
   type ApiLeaderRow,
+  type ApiLive,
+  type ApiRecord,
   type ApiRegion,
   type ApiRoomPeek,
   type ApiRoomTicket,
@@ -265,6 +267,16 @@ class ApiClient {
 
   joinRoom(code: string, body: { name: string; avatar: number }) {
     return this.request<ApiRoomTicket>('POST', `/v1/rooms/${encodeURIComponent(code)}/join`, body)
+  }
+
+  /** The Live board, shared by everyone and refreshed by the server every few seconds. */
+  live() {
+    return this.request<ApiLive>('GET', '/v1/live', undefined, { auth: false })
+  }
+
+  /** This player's own record: games finished, won, and their best score. */
+  myRecord() {
+    return this.request<ApiRecord>('GET', '/v1/me/record')
   }
 
   async leaderboard() {

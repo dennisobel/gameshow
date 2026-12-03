@@ -129,8 +129,8 @@ function PlayerSetup({ mode }: { mode: 'live' | 'bot' }) {
       {/* One column on a phone or tablet (the button stays in reach at the bottom while the
           form scrolls). On a laptop, who you are and what you will play sit side by side,
           and the button sits under the game's options. */}
-      <form onSubmit={submit} className="flex flex-1 flex-col" noValidate>
-        <Column size="wide" className="flex flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-10">
+      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
+        <Column size="wide" className="flex min-h-0 flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-10">
         <motion.div
           initial={{ y: 16, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}

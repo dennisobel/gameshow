@@ -6,6 +6,8 @@ import type { PlayerId } from '@/game/machine'
 import { PERSONALITIES } from '@/game/host'
 import { SHOW_NAME } from '@/game/questions'
 import { regionName } from '@/game/region'
+import { useMedia } from '@/lib/hooks'
+import { LiveBoard } from '@/components/LiveBoard'
 import { HostBlock } from '@/components/Host'
 import { PlayerAvatar } from '@/components/PlayerAvatar'
 import { Column, Dots, ScreenShell, TopBar } from '@/components/Stage'
@@ -83,11 +85,37 @@ function Row({ label, children, note }: { label: string; children: React.ReactNo
   )
 }
 
+/** The rules in four lines, for whoever is waiting in the lobby with room to read them. */
+function HowToPlay({ className }: { className?: string }) {
+  const points = [
+    "When the countdown ends, you both see the board's answers as buttons.",
+    'Pick one and lock it in. The top answer wins the round on the spot.',
+    'Lock anything else and the other player gets one chance to beat it with a higher answer.',
+    'One round is worth double and the final round triple. You can freeze the clock once a game.',
+  ]
+  return (
+    <section aria-labelledby="how-h" className={cn('rounded-3xl border border-white/10 bg-stage-800/60 p-4', className)}>
+      <h2 id="how-h" className="mb-2 font-display text-lg font-extrabold uppercase tracking-[0.2em] text-ink-soft">
+        How to play
+      </h2>
+      <ol className="flex flex-col gap-2">
+        {points.map((p, i) => (
+          <li key={i} className="flex gap-2.5 text-sm font-semibold leading-snug text-ink-soft">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-stage-950 font-display text-sm font-extrabold text-gold">{i + 1}</span>
+            {p}
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
 export function Lobby() {
   const { state, settings, updateSettings, setLevel, showToast, startMatch, leaveRoom, play, askedRegion } = useGame()
   const room = state.room
   const code = room?.code ?? ''
   const computer = room?.mode === 'bot'
+  const desktop = useMedia('(min-width: 1024px)')
   const [starting, setStarting] = useState(false)
 
   const seated = state.seated[1]
@@ -139,6 +167,28 @@ export function Lobby() {
     window.setTimeout(() => setStarting(false), 4000)
   }
 
+  // Start, and the note under it. On a phone or tablet it stays at the bottom of the screen;
+  // on a laptop it sits under the settings in the right-hand column, which stays in view,
+  // so the left column can hold more without pushing Start off the screen.
+  const startBlock = (
+    <>
+        <Button size="xl" block className={cn('mt-3 lg:mt-1', everyoneHere && !starting && 'animate-glow')} disabled={!everyoneHere || starting} onClick={start}>
+          {starting ? (
+            <>Starting…</>
+          ) : !seated ? (
+            <>Waiting for a friend to join…</>
+          ) : !there ? (
+            <>Waiting for {opponent.name} to connect…</>
+          ) : (
+            <>
+              <PlayIcon size={24} weight="fill" /> Start
+            </>
+          )}
+        </Button>
+        {!computer && everyoneHere && !starting && <p className="mt-1.5 text-center text-xs font-semibold text-ink-muted">Either of you can start. It begins for both of you at once.</p>}
+    </>
+  )
+
   return (
     <ScreenShell>
       <TopBar
@@ -147,7 +197,7 @@ export function Lobby() {
       />
       {/* One column on a phone or tablet, with Start kept in reach below it. On a laptop the
           players and the invite sit on the left and the game settings and Start on the right. */}
-      <Column size="wide" className="flex flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-8">
+      <Column size="wide" className="flex min-h-0 flex-1 flex-col md:max-w-xl lg:max-w-5xl lg:justify-center lg:pb-8">
       <div className="scrollbar-none -mx-4 flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-2 sm:-mx-6 sm:px-6 lg:mx-0 lg:grid lg:flex-none lg:grid-cols-2 lg:items-start lg:gap-8 lg:overflow-visible lg:px-0">
         <div className="flex flex-col gap-3">
         <HostBlock avatar={64} size="sm" className="mt-1" />
@@ -210,9 +260,11 @@ export function Lobby() {
             </div>
           </section>
         )}
+        <HowToPlay className="hidden md:block" />
+        <LiveBoard sections={['onAir', 'top']} limit={3} className="hidden lg:flex" />
         </div>
 
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 lg:sticky lg:top-0">
         <section aria-labelledby="settings-h" className="rounded-3xl border border-white/10 bg-stage-800/60 px-4 pb-3 pt-3">
           <h2 id="settings-h" className="mb-1 font-display text-lg font-extrabold uppercase tracking-[0.2em] text-ink-soft">
             Game settings
@@ -260,23 +312,11 @@ export function Lobby() {
             options={PERSONALITIES.map((p) => ({ value: p.id, label: p.label }))}
           />
         </section>
+        {desktop && startBlock}
         </div>
       </div>
 
-      <Button size="xl" block className={cn('mt-3 lg:ml-auto lg:mt-6 lg:w-[calc(50%-1rem)]', everyoneHere && !starting && 'animate-glow')} disabled={!everyoneHere || starting} onClick={start}>
-        {starting ? (
-          <>Starting…</>
-        ) : !seated ? (
-          <>Waiting for a friend to join…</>
-        ) : !there ? (
-          <>Waiting for {opponent.name} to connect…</>
-        ) : (
-          <>
-            <PlayIcon size={24} weight="fill" /> Start
-          </>
-        )}
-      </Button>
-      {!computer && everyoneHere && !starting && <p className="mt-1.5 text-center text-xs font-semibold text-ink-muted lg:ml-auto lg:w-[calc(50%-1rem)]">Either of you can start. It begins for both of you at once.</p>}
+      {!desktop && startBlock}
       </Column>
     </ScreenShell>
   )

@@ -24,7 +24,7 @@ export interface Settings {
   reduceMotion: boolean
 }
 
-export type Overlay = null | 'settings' | 'leaderboard' | 'share' | 'about'
+export type Overlay = null | 'settings' | 'leaderboard' | 'share' | 'about' | 'live'
 
 export interface AudienceBurst {
   id: number
